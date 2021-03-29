@@ -8,6 +8,9 @@ from server.interface.app import MONAIApp
 logger = logging.getLogger(__name__)
 
 
+# TODO:: One Advantage of inheriting MONAIApp.. is bringing more users to use MONAI/MONAI-specific... business decision?
+# TODO:: MONAIApp - can be a new term? And let users develop more of them.
+
 class SpleenApp(MONAIApp):
     def __init__(self, name, app_dir):
         super().__init__(name=name, app_dir=app_dir)
