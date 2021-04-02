@@ -2,7 +2,7 @@
   "version": 1,
   "disable_existing_loggers": false,
   "formatters": {
-    "console": {
+    "simple": {
       "format": "[%(asctime)s] [%(levelname)s] (%(name)s) - %(message)s"
     },
     "debug": {
@@ -12,29 +12,31 @@
   "handlers": {
     "console": {
       "class": "logging.StreamHandler",
-      "formatter": "console"
+      "formatter": "simple"
+    },
+    "file_handler": {
+      "class": "logging.handlers.RotatingFileHandler",
+      "formatter": "simple",
+      "filename": "${LOGDIR}/${LOGFILE}",
+      "backupCount": 10,
+      "maxBytes": 10485760,
+      "encoding": "utf-8"
     }
   },
   "root": {
+    "level": "INFO",
+    "propagate": false,
     "handlers": [
       "console"
-    ],
-    "level": "INFO"
+    ]
   },
   "loggers": {
     "server": {
-      "handlers": [
-        "console"
-      ],
       "level": "INFO",
-      "propagate": false
-    },
-    "apps": {
+      "propagate": false,
       "handlers": [
-        "console"
-      ],
-      "level": "INFO",
-      "propagate": false
+        "file_handler"
+      ]
     }
   }
 }
