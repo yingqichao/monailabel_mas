@@ -63,7 +63,7 @@ class MyApp(MONAILabelApp):
         }
 
         resources = [
-            (self.pretrained_model, "https://www.dropbox.com/s/fgygtodqztjjdyz/deepedit_lung.pt?dl=1"),
+            (self.pretrained_model, "https://www.dropbox.com/s/32v1obv8zkakmpw/deepedit_lung.pt?dl=1"),
         ]
 
         super().__init__(

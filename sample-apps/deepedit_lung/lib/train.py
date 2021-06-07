@@ -11,17 +11,14 @@ from monai.inferers import SimpleInferer
 from monai.losses import DiceLoss
 from monai.transforms import (
     Activationsd,
-    AddChanneld,
     AsDiscreted,
     Compose,
-    CropForegroundd,
     EnsureChannelFirstd,
     LoadImaged,
     NormalizeIntensityd,
     Orientationd,
     RandAdjustContrastd,
     RandHistogramShiftd,
-    RandZoomd,
     Resized,
     Spacingd,
     ToNumpyd,
