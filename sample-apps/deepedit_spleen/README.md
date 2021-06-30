@@ -12,16 +12,14 @@ The training data is from Medical Segmentation Decathlon (http://medicaldecathlo
 - Task: Segmentation 
 - Modality: CT
 
-### Input
-
-Inputs: 
+### Inputs
 
 - 1 channel CT
 - 3 channels (CT + foreground points + background points)
 
 ### Output
 
-Output: 1 channel representing Spleen
+- 1 channel representing Spleen
 
 
 ![DeepEdit for spleen](../../docs/images/sample-apps/deepedit_spleen.png)

@@ -12,16 +12,14 @@ The training data is from Medical Segmentation Decathlon (http://medicaldecathlo
 - Task: Segmentation 
 - Modality: MRI
 
-### Input
-
-Inputs: 
+### Inputs
 
 - 1 channel MRI 
 - 3 channels (MRI + foreground points + background points)
 
 ### Output
 
-Output: 1 channel representing left atrium
+- 1 channel representing left atrium
 
 
 ![DeepEdit for left atrium](../../docs/images/sample-apps/deepedit_left_atrium.png)
