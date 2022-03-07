@@ -173,6 +173,26 @@ class MONAILabelClient:
         image_out = MONAILabelUtils.save_result(files, self._tmpdir)
         return image_out, params
 
+    def wsi_infer(self, model, image_in, body=None, output="dsa", session_id=None):
+        selector = "/infer/wsi/{}?image={}".format(
+            MONAILabelUtils.urllib_quote_plus(model),
+            MONAILabelUtils.urllib_quote_plus(image_in),
+        )
+        if session_id:
+            selector += f"&session_id={MONAILabelUtils.urllib_quote_plus(session_id)}"
+        if output:
+            selector += f"&output={MONAILabelUtils.urllib_quote_plus(output)}"
+
+        body = self._update_client_id(body if body else {})
+        status, form, _ = MONAILabelUtils.http_method("POST", self._server_url, selector, body)
+        if status != 200:
+            raise MONAILabelClientException(
+                MONAILabelError.SERVER_ERROR,
+                "Status: {}; Response: {}".format(status, form),
+            )
+
+        return None, form
+
     def train_start(self, model, params):
         params = self._update_client_id(params)
 
