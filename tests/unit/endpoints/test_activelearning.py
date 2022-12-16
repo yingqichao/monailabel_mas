@@ -15,8 +15,17 @@ from .context import BasicEndpointTestSuite
 
 
 class EndPointActiveLearning(BasicEndpointTestSuite):
-    def test_strategy(self):
+    def test_strategy_random(self):
         response = self.client.post("/activelearning/random")
+        assert response.status_code == 200
+
+        # check if following fields exist in the response
+        res = response.json()
+        for f in ["id", "name"]:
+            assert res[f]
+
+    def test_strategy_first(self):
+        response = self.client.post("/activelearning/first")
         assert response.status_code == 200
 
         # check if following fields exist in the response
