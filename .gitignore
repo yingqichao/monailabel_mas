@@ -23,7 +23,9 @@ build/
 develop-eggs/
 dist/
 downloads/
+datasets/
 eggs/
+apps/
 .eggs/
 #lib/
 lib64/

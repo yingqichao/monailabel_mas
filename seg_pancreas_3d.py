@@ -1,0 +1,392 @@
+# Copyright (c) MONAI Consortium
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import logging
+import os
+import sys
+import tempfile
+from glob import glob
+import time
+import monai.losses
+import nibabel as nib
+import numpy as np
+import torch
+from torch.utils.tensorboard import SummaryWriter
+import torch.nn as nn
+import monai
+from monai.data import (
+    # ImageDataset, 
+    ArrayDataset, create_test_image_3d, decollate_batch, DataLoader
+)
+from monai.inferers import sliding_window_inference
+from monai.metrics import (
+    DiceMetric, MeanIoU
+)
+from monai.transforms import (
+    Activations,
+    EnsureChannelFirst,
+    AsDiscrete,
+    Compose,
+    LoadImage,
+    RandRotate90,
+    # RandSpatialCrop,
+    ScaleIntensity,
+)
+from monai.data.image_reader import (
+    ImageReader,
+    ITKReader,
+    NibabelReader,
+    NrrdReader,
+    NumpyReader,
+    PILReader,
+    PydicomReader,
+)
+from monai.visualize import plot_2d_or_3d_image
+
+from tqdm import tqdm
+import torch.distributed as dist
+import ignite.distributed as idist
+from ignite.metrics import Accuracy
+from torch.nn.parallel import DistributedDataParallel
+from torch.utils.data.distributed import DistributedSampler
+
+from modified_monai.utils.utils import stitch_images, postprocess
+import pandas as pd
+from icassp_dataprocess.data_preprocess import get_Z_location
+
+
+from modified_monai.metrics.dce import DCE
+from seg_pancreas import seg_pancreas_base
+from modified_monai.nets.util import (
+    Wrap2p5D, WrapUpsample, WrapDownsample
+)
+import torch.nn.functional as F
+
+class Inputs():
+    def __init__(self):
+        self.main: torch.Tensor = None
+
+    def reset(self):
+        self.main = None
+
+class Outputs():
+    def __init__(self):
+        self.main: torch.Tensor = None
+        self.pancreas: torch.Tensor = None
+
+    def reset(self):
+        self.main = None
+        self.pancreas = None
+
+class Labels():
+    def __init__(self):
+        self.main: torch.Tensor = None
+        self.pancreas: torch.Tensor = None
+
+    def reset(self):
+        self.main = None
+        self.pancreas = None
+
+class Batch_data():
+    """inputs, outputs, labels of model"""
+    def __init__(self):
+        self.inputs: Inputs = Inputs()
+        self.outputs: Outputs = Outputs()
+        self.labels: Labels = Labels()
+
+    def __iter__(self):
+        # first tumor then pancreas
+        res = []
+        if self.labels.main is not None:
+            res += [self.labels.main, self.outputs.main,]
+        if self.labels.pancreas is not None:    
+            res += [self.labels.pancreas, self.outputs.pancreas,]
+        yield from res
+
+    def reset(self):
+        self.inputs.reset()
+        self.outputs.reset()
+        self.labels.reset()
+
+class seg_pancreas_3d(seg_pancreas_base):
+
+    def __init__(
+        self, args
+    ) -> None:
+        super().__init__(args=args)
+
+        """
+        task-related variables
+        """
+        self.batch_data = Batch_data()
+        self.spatial_size = 448 #512 or 384
+        self.crop_size = 384
+        self.val_spatial_size = 512 #512 or 384
+        self.val_crop_size = 448
+        self.batch_size = 1
+        self.class_labels = None
+        self.learning_rate = 5e-3
+        self.stride_slice = 1
+        self.val_epoch_thresh = 50 if self.args.pretrain is None else -1
+        self.test_metric_thresh = 0.5
+
+        self.num_epoch  = 1000
+        self.num_epoch = self.num_epoch if self.args.eval is False else 1
+
+        self.base_dir = "/raid/datasets/origin_normalized" if self.args.normalized else "/raid/datasets/origin"
+
+        self.image_dir = os.path.join(self.base_dir, 'images_A')
+        self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
+        # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
+        self.mask_pancreas_dir = "/raid/datasets/425file_normalized_organ_segmentation"
+        self.file_format=".nii.gz"
+        self.Z_size = 32
+        self.Z_kernel = 3
+        # self.output_size = (512, 512, self.Z_size)
+        self.test_sample_interval = 10
+        self.val_print_interval = 1
+
+        print("dir paths set")
+
+        self.image_test_dir=[
+                '/raid/datasets/184file_normalized/images_A',
+                 '/raid/datasets/207file_normalized/images_A2',
+            ]
+
+        """
+        prepare dataset and model
+        """
+        self.cross_entropy = nn.CrossEntropyLoss().to(self.device)
+        
+        self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
+        self.prepare_everything()
+
+
+    def prepare_data(self):
+        return self.prepare_data_typical_3d()
+    
+
+    def prepare_model(self, pretrain=None):
+       
+        from modified_monai.nets.Unet import UNet
+        model = UNet(
+            spatial_dims=3,
+            in_channels=1,
+            out_channels=1,
+            channels=(16, 32, 64, 128, 256, 512),
+            strides=([2,2,1], [2,2,1], [2,2,1], [2,2,1], [2,2,1]),
+            num_res_units=2,
+            kernel_size = [5,5,self.Z_kernel],
+            classification=[1],
+            dilation=2,
+            batch_size=self.batch_size,
+            detach_sub_task=self.args.detach_neg,
+            metadata_classification=[] if not self.args.metadata else self.meta_key_words,
+            predict_targets = {'main', 'pancreas'}
+        )
+      
+        model = DistributedDataParallel(model.to(self.device), device_ids=[self.device], bucket_cap_mb=100, find_unused_parameters=True)
+        if pretrain is not None:
+            load_path = os.path.join("/raid/monai_ckpt", self.args.mode, pretrain)
+            print(f"loading pretrain from: {load_path}")
+            data = torch.load(load_path, map_location=f'{self.device}')
+            model.load_state_dict(data, strict=False)
+
+        
+        """
+        prepare optimizers
+        """
+        main_params, aux_params, pancreas_param = [], [], []
+        for name, param in self.model.named_parameters():
+            # print(name)
+            if "aux_" in name:
+                
+                aux_params.append(param)
+            elif "pancreas" in name:
+                
+                pancreas_param.append(param)
+            else:
+                
+                main_params.append(param)
+
+        self.optimizer = torch.optim.Adam(main_params, self.learning_rate)
+        self.optimizer_aux = torch.optim.Adam(aux_params, self.learning_rate)
+        self.optimizer_pancreas = torch.optim.Adam(pancreas_param, self.learning_rate)
+
+
+        return model
+
+    def prepare_losses(self):
+        loss = monai.losses.DiceLoss(sigmoid=True).to(self.device)
+
+        return loss
+
+    @torch.no_grad()
+    def inference_for_validation(self):
+        self.model.eval()
+        inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
+        val_outputs, _ = self.model(inputs) #sliding_window_inference(val_images, output_size, sw_batch_size, model)
+        val_outputs_main = val_outputs["main"]
+        val_outputs_pancreas = val_outputs["pancreas"]
+        ## convert to 2p5d shape after model inference
+        b, c, h, w, d = inputs.shape
+        self.batch_data.inputs.main = inputs.permute(0, 4, 1, 2, 3).reshape(b*d, c, h, w) 
+        val_outputs_main = self.post_trans(val_outputs_main)
+        val_outputs_pancreas = self.post_trans(val_outputs_pancreas)
+
+        ## filter out zero masks (use 2d metric)
+        indices_main = torch.sum(labels_main, dim=tuple(range(1, labels_main.dim())))>10 ## exceeds 10 pixels
+        indices_pancreas = torch.sum(labels_pancreas, dim=tuple(range(1, labels_pancreas.dim())))>10 ## exceeds 10 pixels
+        labels_metric = labels_main[indices_main]
+        val_outputs_metric = val_outputs_main[indices_main]
+        labels_metric_pancreas = labels_pancreas[indices_pancreas]
+        val_outputs_metric_pancreas = val_outputs_pancreas[indices_pancreas]
+        
+        # import pdb;pdb.set_trace()
+        # compute metric for current iteration
+        if labels_metric.sum()>0:
+            self.dice_metric['main'](y_pred=val_outputs_metric[:], y=labels_metric)
+        if labels_metric_pancreas.sum()>0:
+            self.dice_metric['pancreas'](y_pred=val_outputs_metric_pancreas[:], y=labels_metric_pancreas)
+
+        
+        self.batch_data.outputs.main = val_outputs_main
+        self.batch_data.outputs.pancreas = val_outputs_pancreas
+    
+
+    @torch.no_grad()
+    def inference_for_testing(self):
+        self.model.eval()
+        inputs = self.batch_data.inputs.main
+        val_outputs, _ = self.model(inputs, test=True) #sliding_window_inference(val_images, output_size, sw_batch_size, model)
+        val_outputs_main = val_outputs["main"]
+        val_outputs_pancreas = val_outputs["pancreas"]
+        ## convert to 2p5d shape after model inference
+        b, c, h, w, d = inputs.shape
+        self.batch_data.inputs.main = inputs.permute(0, 4, 1, 2, 3).reshape(b*d, c, h, w) 
+        # import pdb;pdb.set_trace()
+        # val_outputs_digit = [i for i in decollate_batch(val_outputs)]
+        # val_outputs = [self.post_trans(i) for i in val_outputs_digit]
+        self.batch_data.outputs.main = self.post_trans(val_outputs_main)
+        self.batch_data.outputs.pancreas = self.post_trans(val_outputs_pancreas)
+    
+    
+    @torch.enable_grad()
+    def inference_for_training(self, epoch):
+        self.model.train()
+        ## training speed debug
+        start_time = time.time()
+
+        self.optimizer.zero_grad()
+        self.optimizer_aux.zero_grad()
+        inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
+        b, c, h, w = labels_main.shape
+        # import pdb;pdb.set_trace()
+        outputs, aux_outputs = self.model(inputs)
+        outputs_main = outputs["main"]
+        outputs_pancreas = outputs["pancreas"]
+        outputs_classification = aux_outputs["pos_neg"]
+        lowres_predictions = aux_outputs["lowres_predictions"]
+        ## investigate diff between predictions
+        output_diff = (self.post_trans(outputs_main)-self.post_trans(outputs_pancreas)).abs().sum()/(b*c*h*w)
+
+        end_time1 = time.time()
+        self.time_dict['infer'] = end_time1-start_time
+
+        ## convert to 2p5d shape after model inference
+        b, c, h, w, d = inputs.shape
+        self.batch_data.inputs.main = inputs.permute(0, 4, 1, 2, 3).reshape(b*d, c, h, w) 
+
+        loss, info = 0, f"diff: {output_diff.item():.5f}"
+
+        enable_main_losses = (self.args.pretrain is not None or epoch>=self.tumor_wait_epochs)
+        ## filter out zero masks (use 2d metric)
+        """
+        segmenting tumor loss (containing classify pos and neg)
+        """
+        if enable_main_losses:
+            loss, info = self.slicewise_tumor_segment(loss, info, outputs_main, outputs_classification, classify=True)
+            if lowres_predictions is not None:
+                for idx in range(len(lowres_predictions)):
+                    _, _, htmp, wtmp = lowres_predictions[idx]["main"].shape
+                    labels_down = F.interpolate(labels_main, size=(htmp, wtmp), mode="bilinear", align_corners=False)
+                    loss, info = self.slicewise_tumor_segment(loss, info, lowres_predictions[idx]["main"], None, classify=False, 
+                                                 signature=f"main_{idx}", labels=labels_down, hyperparam=0.5)
+        """
+        segmenting pancreas loss
+        """
+        if self.args.pancreas:
+            loss, info = self.slicewise_pancreas_segment(loss, info, outputs_pancreas, 
+                                                         hyperparam=1)
+            if lowres_predictions is not None:
+                for idx in range(len(lowres_predictions)):
+                    _, _, htmp, wtmp = lowres_predictions[idx]["pancreas"].shape
+                    labels_down = F.interpolate(labels_pancreas, size=(htmp, wtmp), mode="bilinear", align_corners=False)
+                    loss, info = self.slicewise_pancreas_segment(loss, info, lowres_predictions[idx]["pancreas"],
+                                                 signature=f"pan_{idx}", labels=labels_down, hyperparam=0.5)
+
+            ## positive in pancreas but negative in tumor, add this loss as supervision
+            # loss, info = self.slicewise_pancreas_not_tumor_supervision(loss, info, outputs_pancreas)
+        
+        """
+        metadata classification
+        """
+        if self.args.metadata and enable_main_losses:
+            loss, info = self.predict_metadata(loss, info, inputs, aux_outputs)
+
+
+        end_time2 = time.time()
+        self.time_dict['getloss'] = end_time2-end_time1
+
+        loss.backward() #retain_graph=True)
+        # ###  gradient_clipping
+        nn.utils.clip_grad_norm_(self.model.parameters(), 10)
+        self.optimizer.step()
+        # self.optimizer.zero_grad()
+        # self.optimizer_aux.zero_grad()
+        # loss_aux.backward()
+        self.optimizer_aux.step()
+        self.optimizer_pancreas.step()
+        self.batch_data.outputs.main = outputs_main
+        self.batch_data.outputs.pancreas = outputs_pancreas
+
+        end_time3 = time.time()
+        self.time_dict['back'] = end_time3-end_time2
+
+        return loss, info
+    
+
+    def preprocessing(self, batch_data: list):
+        self.batch_data.reset()
+        inputs = batch_data[0]
+        (self.batch_data.inputs.main,) = self.window_adjust(inputs=[inputs])
+
+
+    def preprocessing_with_labels(self, batch_data: list):
+        start_time = time.time()
+
+        self.batch_data.reset()
+        self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas = batch_data
+
+        self.pancreas_label_adjustment()
+
+        (self.batch_data.inputs.main,) = self.window_adjust(inputs=[self.batch_data.inputs.main])
+        b1, c1, h1, w1, d1  = self.batch_data.inputs.main.shape
+        self.batch_data.labels.main = self.batch_data.labels.main.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
+        self.batch_data.labels.pancreas = self.batch_data.labels.pancreas.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
+
+        end_time1 = time.time()
+        self.time_dict['preprocess'] = end_time1-start_time
+
+    
+    def plot_results(self, idx, epoch, suffix="", interval=100, rank=""):
+        # self.plot_results_3d(idx=idx, epoch=epoch, suffix=suffix, interval=interval, batch_slicing=slice(None, None, 4))
+        self.plot_results_2d(idx=idx, epoch=epoch, suffix=suffix, interval=interval, batch_slicing=slice(None, None, 4), rank=rank)
