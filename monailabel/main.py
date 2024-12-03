@@ -126,12 +126,15 @@ class Main:
             exit(-1)
 
         if args.action == "apps":
+            ## NOTE [Ying] monailabel apps --download --name radiology --output /opt/monai/apps
             self.action_apps(args)
         elif args.action == "datasets":
+            ## NOTE [Ying] monailabel datasets --download --name Task09_Spleen --output /opt/monai/datasets
             self.action_datasets(args)
         elif args.action == "plugins":
             self.action_plugins(args)
         else:
+            ## NOTE [Ying] monailabel start_server --app apps/radiology --studies datasets/Task09_Spleen/imagesTr --conf models segmentation_spleen
             self.action_start_server(args)
 
     def action_apps(self, args):
