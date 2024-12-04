@@ -356,9 +356,9 @@ class UNet(nn.Module):
         """
         print model for investigation
         """
-        print("---------- model summary -------------")
-        print(self)
-        print("--------------------------------------")
+        # print("---------- model summary -------------")
+        # print(self)
+        # print("--------------------------------------")
 
     def _get_connection_block(self, down_path: nn.Module, subblock: nn.Module, up_path: nn.Module) -> nn.Module:
         """
