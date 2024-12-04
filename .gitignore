@@ -25,7 +25,7 @@ dist/
 downloads/
 datasets/
 eggs/
-apps/
+# apps/
 .eggs/
 #lib/
 lib64/
