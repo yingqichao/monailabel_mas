@@ -127,6 +127,12 @@ def get_local_rank():
 
 class seg_pancreas_base():
 
+    def init(
+        self, args=None, base_dir=None, mask_pancreas_dir=None,
+    ) -> None:
+        
+        print(f"[seg_pancreas_base Pseudo INIT] did nothing.")
+
     def __init__(
         self, args
     ) -> None:
@@ -178,6 +184,7 @@ class seg_pancreas_base():
         self.metadata_path = None
 
         self.tumor_wait_epochs = -1
+        self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
 
 
     def prepare_data(self):
@@ -190,29 +197,35 @@ class seg_pancreas_base():
         raise NotImplementedError("please implement prepare_losses")
     
     def prepare_metadata(self):
-        if self.metadata_path is None:
-            self.metadata_path = os.path.join(self.base_dir, "processed_test.csv")
+        self.metadata_path = os.path.join(self.base_dir, "processed_test.csv")
 
-        df = pd.read_csv(self.metadata_path, sep=',')  # Skip the second row
+        if os.path.exists(self.metadata_path):
+            df = pd.read_csv(self.metadata_path, sep=',')  # Skip the second row
 
-        labels_size, labels_G, labels_diag_kw = {}, {}, {}
-        with open(os.path.join(self.base_dir, "key_words.txt"), "r") as f:
-            res = f.readlines()
-            key_words = res[0].split(",")
+            labels_size, labels_G, labels_diag_kw = {}, {}, {}
+            with open(os.path.join(self.base_dir, "key_words.txt"), "r") as f:
+                res = f.readlines()
+                key_words = res[0].split(",")
 
-        for (key, size, G, labels) in zip(df.iloc[:, 1],df.iloc[:, 6],df.iloc[:, 7],df.iloc[:, 9].apply(lambda x: [int(item) for item in x.split(",")])):
-            # print(f"{key}, {size}, {G}, {labels}")
-            try:
-                labels_size[key] = float(size)
-            except ValueError as e:
-                labels_size[key] = 0.
-            labels_G[key] = int(G)-1
-            kw_dict = {}
-            for idx, kw in enumerate(key_words):
-                kw_dict[kw] = float(labels[idx])
-            labels_diag_kw[key] = kw_dict
+            for (key, size, G, labels) in zip(df.iloc[:, 1],df.iloc[:, 6],df.iloc[:, 7],df.iloc[:, 9].apply(lambda x: [int(item) for item in x.split(",")])):
+                # print(f"{key}, {size}, {G}, {labels}")
+                try:
+                    labels_size[key] = float(size)
+                except ValueError as e:
+                    labels_size[key] = 0.
+                labels_G[key] = int(G)-1
+                kw_dict = {}
+                for idx, kw in enumerate(key_words):
+                    kw_dict[kw] = float(labels[idx])
+                labels_diag_kw[key] = kw_dict
 
-        return labels_size, labels_G, labels_diag_kw, key_words
+            print(f"[seg_pancreas_base.prepare_metadata] FILE FOUND: {self.metadata_path}.")
+
+            return labels_size, labels_G, labels_diag_kw, key_words
+        else:
+            print(f"[seg_pancreas_base.prepare_metadata] FILE NOT FOUND: {self.metadata_path}. RETURN NOTHING.")
+
+            return None, None, None, None
 
     
     def prepare_everything(self):
@@ -242,8 +255,6 @@ class seg_pancreas_base():
         }
         if self.args.pancreas:
             self.dice_metric['pancreas'] = DCE(include_background=False, reduction="mean", get_not_nans=False)
-
-        self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
 
         self.model: UNet = self.prepare_model(pretrain=self.args.pretrain)
         self.best_metric = -1
@@ -788,21 +799,32 @@ class seg_pancreas_base():
             images.save(name)
 
 
-    def plot_results_2d(self, idx, epoch, suffix="", interval=100, batch_slicing=slice(None, None, 1), rank=""):
-        if self.val_print_interval is not None:
-            interval = self.val_print_interval
+    def plot_results_2d(self, idx, epoch, suffix="", interval=1, batch_slicing=slice(None, None, 1), rank="", 
+                        log_image_dir=None, name=None, batch_data=None):
+        # if self.val_print_interval is not None:
+        #     interval = self.val_print_interval
         
         ### create dir if non-exist
-        log_image_dir = os.path.join("/raid/monai_outputs/runs", f"{self.args.mode}{suffix}_output")
+        if log_image_dir is None:
+            log_image_dir_default = os.path.join("/raid/monai_outputs/runs", f"{self.args.mode}{suffix}_output")
+            log_image_dir = log_image_dir_default
         os.makedirs(log_image_dir, exist_ok=True)
 
-        name = os.path.join(log_image_dir, f"{epoch}_{idx}_{self.args.mode}_{self.args.model}_{self.args.signature}_{rank}.png")
+        if name is None:
+            name_default = os.path.join(log_image_dir, f"{epoch}_{idx}_{self.args.mode}_{self.args.model}_{self.args.signature}_{rank}.png")
+            name = os.path.join(log_image_dir, name_default)
+        else:
+            name = os.path.join(log_image_dir, name)
+
+        if batch_data is None:
+            batch_data = self.batch_data
+
         if idx % interval == 0:
             # import pdb;pdb.set_trace()
-            ori_img = self.batch_data.inputs.main.as_tensor()[batch_slicing]
+            ori_img = batch_data.inputs.main.as_tensor()[batch_slicing]
             images = stitch_images(
                 postprocess(ori_img),
-                *[postprocess_overlay(img=ori_img, mask=v.as_tensor()[batch_slicing]) for v in self.batch_data], # customized iterate over labels and outputs
+                *[postprocess_overlay(img=ori_img, mask=v.as_tensor()[batch_slicing]) for v in batch_data], # customized iterate over labels and outputs
                 img_per_row=1
             )
             print('\nsaving sample: ' + name)

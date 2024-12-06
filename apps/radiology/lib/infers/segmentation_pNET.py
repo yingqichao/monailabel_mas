@@ -23,6 +23,7 @@ from monai.transforms import (
     ScaleIntensityd,
     ScaleIntensityRanged,
     Spacingd,
+    Resized,
 )
 
 from monailabel.interfaces.tasks.infer_v2 import InferType
@@ -65,15 +66,18 @@ from monai.transforms import (
     KeepLargestConnectedComponent
 )
 from tqdm import tqdm
+from seg_pancreas_2p5d import (seg_pancreas_2p5d, Batch_data)
+from seg_pancreas import seg_pancreas_base
 
-class SegmentationPNET(BasicInferTask):
+
+class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
     """
     This provides Inference Engine for pre-trained spleen segmentation (UNet) model over MSD Dataset.
     """
 
     def __init__(
         self,
-        path,
+        path,             ## this is model pt path (xxx/xxx.pt)
         network=None,
         target_spacing=(1.0, 1.0, 1.0),
         type=InferType.SEGMENTATION,
@@ -83,7 +87,8 @@ class SegmentationPNET(BasicInferTask):
         skip_writer=True,
         **kwargs,
     ):
-        super().__init__(
+        BasicInferTask.__init__(
+            self, 
             path=path,
             network=network,
             type=type,
@@ -93,40 +98,53 @@ class SegmentationPNET(BasicInferTask):
             load_strict=False,
             **kwargs,
         )
+        # self.model_dir = model_dir
+        seg_pancreas_2p5d.__init__(self)
         self.target_spacing = target_spacing
 
-        self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
-
+        """
+        settings from seg 2p5d
+        """
+        self.pos_thresh = 0.75
+        self.val_spatial_size = 512 #512 or 384
+        self.val_crop_size = 448
+        self.Z_size = None
 
     def pre_transforms(self, data=None) -> Sequence[Callable]:
-        from modified_monai.transforms.rand_slice_crop import (
-            RandSpatialCrop
-        )
+        # from modified_monai.transforms.rand_slice_crop import (
+        #     RandSpatialCrop
+        # )
 
         return [
             LoadImaged(keys="image"),
             EnsureTyped(keys="image", device=data.get("device") if data else None),
             EnsureChannelFirstd(keys="image"),
-            Orientationd(keys="image", axcodes="RAS"),
+            # Orientationd(keys="image", axcodes="RAS"),    ## why this should be commented ???
             Spacingd(keys="image", pixdim=self.target_spacing, allow_missing_keys=True),
-            # ScaleIntensityRanged(keys="image", a_min=-75, a_max=175, b_min=0.0, b_max=1.0, clip=True),
+            ScaleIntensityRanged(keys="image", a_min=-75, a_max=175, b_min=0.0, b_max=1.0, clip=True),
             # ScaleIntensityd(keys="image", minv=-1.0, maxv=1.0),
             # RandSpatialCrop(
-            #             output_size=(self.roi_size[0], self.roi_size[1], self.Z_size), 
+            #             output_size=(self.val_spatial_size, self.val_spatial_size, self.Z_size), 
             #             crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
             #             slice_dict=None, 
             #         ),
             # RandSpatialCrop((self.roi_size[0], self.roi_size[1], 1), random_size=False),
         ]
     
-    def window_adjust(self, inputs: list, w_width=250, w_min=-75, w_max=175):
-        # import pdb;pdb.set_trace()
-        for idx, item in enumerate(inputs):
-            inputs[idx] = torch.where(inputs[idx]>=w_max, w_max, inputs[idx])
-            inputs[idx] = torch.where(inputs[idx]<=w_min, w_min, inputs[idx])
-            inputs[idx] = (inputs[idx]-w_min)/w_width
-        
-        return tuple(inputs)
+
+    def inverse_transforms(self, data=None):
+        return []
+
+    def post_transforms(self, data=None) -> Sequence[Callable]:
+        # return []
+        return [
+            EnsureTyped(keys="pred", device=data.get("device") if data else None),
+            Activationsd(keys="pred", sigmoid=True),
+            AsDiscreted(keys="pred", threshold=self.pos_thresh),
+            KeepLargestConnectedComponentd(keys="pred"),
+            Restored(keys="pred", ref_image="image"),
+        ]
+
 
     def inferer(self, data=None) -> Inferer:
         # return SlidingWindowInferer(
@@ -135,78 +153,118 @@ class SegmentationPNET(BasicInferTask):
         #     overlap=0.25,
         # )
         b, c, orih, oriw, s = data.shape
-        h, w = self.roi_size[0], self.roi_size[1]
+        # h, w = self.roi_size[0], self.roi_size[1]
         self.network.eval()
 
-        print(f"[inferer debug] {data.max()} {data.min()}")
+        print(f"[inferer debug before inference] {data.max()} {data.min()} {data.shape}")
 
-        (data,) = self.window_adjust(inputs=[data])
+        # (data,) = self.window_adjust(inputs=[data])
+        """
+        since UNET downsampled five times with stride 2, 2-D shape should be divisable by 32
+        """
+        newh = (orih//32+1)*32
+        neww = (oriw//32+1)*32
+        h_left, h_right = (newh-orih)//2, (newh-orih)-(newh-orih)//2
+        w_left, w_right = (neww-oriw)//2, (neww-oriw)-(neww-oriw)//2
+        h, w = newh, neww
 
-        data = F.interpolate(data, size=(h, w, s), mode="trilinear", align_corners=False)
+        data = F.pad(data, (0,0,w_left,w_right,h_left,w_right,0,0,0,0))
+        # data = F.interpolate(data, size=(h, w, s), mode="trilinear", align_corners=False)
+
+        print(f"{data.min()} {data.max()}")
         pred_main: MetaTensor = data.clone().zero_()
         pred_pancreas: MetaTensor = data.clone().zero_()
+        all_slices_posneg = torch.zeros((s,1),device=data.device)
 
-        for i in tqdm(range(0, s, 32-2-2)):
-            start = min(i, s-32) #max(0, i - 2)
-            end = start+32 #min(i+32, s)
-            
-            
-            input_slice = data[:, :, :, :, start:end]
-            
-            input_slice = input_slice.reshape(b * input_slice.shape[-1], c, h, w)
-            
-            # Forward pass
-            val_outputs, _ = self.network(input_slice, test=True) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
-            val_outputs_main = val_outputs["main"]
-            val_outputs_pancreas = val_outputs["pancreas"]
-            
-            val_outputs_main = val_outputs_main.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
-            val_outputs_pancreas = val_outputs_pancreas.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
-            
-            # Update prediction
-            if start==0:
-                pred_main[..., start:start+30] = val_outputs_main[..., :32-2]  ## discard the end 2 slices
-                pred_pancreas[..., start:start+30] = val_outputs_pancreas[..., :32-2]
-            elif end==s:
-                pred_main[..., start+2:start+32] = val_outputs_main[..., 2:]  ## discard the leading 2 slices
-                pred_pancreas[..., start+2:start+32] = val_outputs_pancreas[..., 2:]
-            else:
-                pred_main[..., start+2:start+30] = val_outputs_main[..., 2: 32-2]     ## discard both leading and end 2 slices
-                pred_pancreas[..., start+2:start+30] = val_outputs_pancreas[..., 2: 32-2]
+        slices_per_inference = 32
+        while slices_per_inference>=8:
+            try:
+                for i in tqdm(range(0, s, slices_per_inference-2-2)):
+                    start = min(i, s-slices_per_inference) #max(0, i - 2)
+                    end = start+slices_per_inference #min(i+slices_per_inference, s)
+                    
+                    
+                    input_slice = data[:, :, :, :, start:end]
+                    
+                    input_slice = input_slice.permute(0,4,1,2,3).reshape(b * input_slice.shape[-1], c, h, w)
+                    
+                    # Forward pass
+                    val_outputs, aux_outputs = self.network(input_slice, test=True) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
+                    val_outputs_main = val_outputs["main"]
+                    val_outputs_pancreas = val_outputs["pancreas"]
+                    outputs_classification = aux_outputs["pos_neg"][0]
+                    lowres_predictions = aux_outputs["lowres_predictions"]
+
+                    # val_outputs_main = self.post_trans(val_outputs_main)
+                    # print(f"Number of pred_main: {(val_outputs_main>0).sum()}")
+                    # val_outputs_pancreas = self.post_trans(val_outputs_pancreas)
+                    # print(f"Number of pred_pancreas: {(val_outputs_pancreas>0).sum()}")
+                    
+                    val_outputs_main = val_outputs_main.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
+                    val_outputs_pancreas = val_outputs_pancreas.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
+                    
+                    # Update prediction
+                    if start==0:
+                        pred_main.data[..., start:start+slices_per_inference-2] = val_outputs_main[..., :slices_per_inference-2]  ## discard the end 2 slices
+                        pred_pancreas.data[..., start:start+slices_per_inference-2] = val_outputs_pancreas[..., :slices_per_inference-2]
+                        all_slices_posneg[start:start+slices_per_inference-2, :] = outputs_classification[:slices_per_inference-2, :]
+                    elif end==s:
+                        pred_main.data[..., start+2:start+slices_per_inference] = val_outputs_main[..., 2:]  ## discard the leading 2 slices
+                        pred_pancreas.data[..., start+2:start+slices_per_inference] = val_outputs_pancreas[..., 2:]
+                        all_slices_posneg[start+2:start+slices_per_inference, :] = outputs_classification[2:, :]
+                    else:
+                        pred_main.data[..., start+2:start+slices_per_inference-2] = val_outputs_main[..., 2: slices_per_inference-2]     ## discard both leading and end 2 slices
+                        pred_pancreas.data[..., start+2:start+slices_per_inference-2] = val_outputs_pancreas[..., 2: slices_per_inference-2]
+                        all_slices_posneg[start+2:start+slices_per_inference-2, :] = outputs_classification[2: slices_per_inference-2, :]
+                break
+            except torch.cuda.OutOfMemoryError as e:
+                print(f"[SegmentationPNET inferer OOM] reduce from {slices_per_inference} to {slices_per_inference//2}")
+                slices_per_inference = slices_per_inference//2
 
         ## rescale, post_trans and merge mask
-        pred_main = F.interpolate(pred_main, size=(orih, oriw, s), mode="trilinear", align_corners=False)
-        pred_pancreas = F.interpolate(pred_pancreas, size=(orih, oriw, s), mode="trilinear", align_corners=False)
-        pred_main = self.post_trans(pred_main)
-        pred_pancreas = self.post_trans(pred_pancreas)
-        ## 1 is pNET, 2 is pancreas
-        pred = torch.where((pred_main==0)&(pred_pancreas>0), 2., pred_main)
+        # pred_main = F.interpolate(pred_main, size=(orih, oriw, s), mode="trilinear", align_corners=False)
+        # pred_pancreas = F.interpolate(pred_pancreas, size=(orih, oriw, s), mode="trilinear", align_corners=False)
+        # print("----------------------------------------------------")
+        # ## 1 is pNET, 2 is pancreas
+        # pred = torch.where((pred_main==0)&(pred_pancreas>0), 2., pred_main)
         
-        pred = pred[0, 0]
+        # # pred = pred[0, 0]
 
-        ## reshape from [b*d, c, 512, 512] to [c, 512, 512, d]
-        image_np =  (pred.detach().cpu()) #.numpy()).astype(np.int32)
+        # # ## reshape from [b*d, c, 512, 512] to [c, 512, 512, d]
+        # # image_np =  (pred.detach().cpu()) #.numpy()).astype(np.int32)
 
-        print(f"Number of 1s: {(pred==1).sum()}")
-        print(f"Number of 2s: {(pred==2).sum()}")
-        # import itk
-        # image_np = itk.Image[itk.RGBPixel[itk.UC], int].New(image_np)
+        
+        # # import itk
+        # # image_np = itk.Image[itk.RGBPixel[itk.UC], int].New(image_np)
 
-        return image_np
+        """
+        redo the interpolation
+        """
+        pred_main = pred_main[..., h_left:-h_right, w_left:-w_right, :]
+        pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
+        data = data[..., h_left:-h_right, w_left:-w_right, :]
 
+        """
+        for debugging
+        """
+        self.all_slices_posneg = all_slices_posneg.squeeze()
+        score_list = [f"{item:3f}" for item in self.all_slices_posneg.cpu().tolist()]
+        print(f"[inferer debug pos_neg score] {score_list}")
+        self.batch_data = Batch_data()
+        print(f"[inferer debug after inference data] {data.max()} {data.min()} {data.shape}")
+        print(f"[inferer debug after inference pred_main] {pred_main.max()} {pred_main.min()} {pred_main.shape}")
+        print(f"[inferer debug after inference pred_pancreas] {pred_pancreas.max()} {pred_pancreas.min()} {pred_pancreas.shape}")
+        # print(f"shape: {(b, c, orih, oriw, s )}")
+        self.batch_data.inputs.main = data.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw)
+        self.batch_data.outputs.main = self.post_trans(pred_main.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw))
+        self.batch_data.outputs.pancreas = self.post_trans(pred_pancreas.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw))
+        log_image_dir = os.path.join(os.getcwd(), "apps", "radiology", "logs")
+        print(f"[CWD LOG] {log_image_dir}")
+        self.plot_results(0, 0, interval=100, rank="", batch_slicing=slice(None, None, 8), 
+                          log_image_dir=log_image_dir, name="debug.png", batch_data=self.batch_data)
 
-    def inverse_transforms(self, data=None):
-        return []
-
-    def post_transforms(self, data=None) -> Sequence[Callable]:
-        return []
-        # return [
-        #     EnsureTyped(keys="pred", device=data.get("device") if data else None),
-        #     Activationsd(keys="pred", softmax=True),
-        #     AsDiscreted(keys="pred", argmax=True),
-        #     # KeepLargestConnectedComponentd(keys="pred"),
-        #     # Restored(keys="pred", ref_image="image"),
-        # ]
+        pred_main.data = torch.cat([pred_main, pred_pancreas], dim=1)
+        return pred_main[0]
     
 
     def run_inferer(self, data: Dict[str, Any], convert_to_batch=True, device="cuda"):
@@ -294,18 +352,28 @@ class SegmentationPNET(BasicInferTask):
         callback_run_post_transforms = callbacks.get(CallBackTypes.POST_TRANSFORMS)
         callback_writer = callbacks.get(CallBackTypes.WRITER)
 
+        # print(f"[lib.infers.SegmentationPNET] BEFORE PRE-PROCESS: shape/min/max/dtype : {data['image'].shape} {data['image'].min()} {data['image'].max()} {data['image'].dtype}")
         start = time.time()
+        print("------------------------------------------ running pre transform ------------------------------------")
         pre_transforms = self.pre_transforms(data)
         data = self.run_pre_transforms(data, pre_transforms)
+        print(f"data keys: {data.keys()}")
+        for k, v in data.items():
+            print(f"key: {k}, v: {type(v)}")
+        print(f"[lib.infers.SegmentationPNET] AFTER PRE-PROCESS: shape/min/max/dtype : {data['image'].shape} {data['image'].min()} {data['image'].max()} {data['image'].dtype}")
+        
         if callback_run_pre_transforms:
             data = callback_run_pre_transforms(data)
         latency_pre = time.time() - start
 
         start = time.time()
+        print("------------------------------------------ running inference ------------------------------------")
         if self.type == InferType.DETECTION:
             data = self.run_detector(data, device=device)
         else:
             data = self.run_inferer(data, device=device)
+
+        print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
 
         if callback_run_inferer:
             data = callback_run_inferer(data)
@@ -318,16 +386,35 @@ class SegmentationPNET(BasicInferTask):
         latency_invert = time.time() - start
 
         start = time.time()
-        # data = self.run_post_transforms(data, self.post_transforms(data))
-        # if callback_run_post_transforms:
-        #     data = callback_run_post_transforms(data)
+        print("------------------------------------------ running post transform ------------------------------------")
+        data = self.run_post_transforms(data, self.post_transforms(data))
+        if callback_run_post_transforms:
+            data = callback_run_post_transforms(data)
         latency_post = time.time() - start
+
+        """
+        postprocess main prediction according to pos-neg
+        """
+        orih, oriw, _ = data['pred'][0].shape
+        condition = (self.all_slices_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
+        # print(f"condition size: {condition.shape}")
+        data['pred'][0] = torch.where(condition, data['pred'][0], torch.zeros_like(data['pred'][0]))
+        # for i in range(s):
+        #     if all_slices_posneg[i]<self.pos_thresh:
+        #         data['pred'].data[0, ..., i] = torch.zeros_like(pred_main.data[..., i])
 
          ############### debugging
         # print(data)
-        print(f"[SPLEEN DEBUG] data type: {type(data['pred'])}")
-        print(f"[SPLEEN DEBUG] shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
+        # print(f"[lib.infers.SegmentationPNET] data type: {type(data['pred'])}")
+        print(f"[lib.infers.SegmentationPNET] AFTER POSTPROCESS: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
+        print(f"Number of pred_main: {(data['pred'][0]>0).sum()}")
+        print(f"Number of pred_pancreas: {(data['pred'][1]>0).sum()}")
 
+        """
+        prediction combine from two channels to one (is it necessary ??)
+        """
+        data['pred'].data[0] = torch.where((data['pred'].data[0]==0)&(data['pred'].data[1]>0), 2., data['pred'].data[0])
+        data['pred'].data = data['pred'].data[0]
         if self.skip_writer or strtobool(data.get("skip_writer")):
             return None, dict(data)
 

@@ -138,12 +138,22 @@ class Args:
     pancreas = True
     metadata = True
     eval = None
-    skip_data_prep = True
+    skip_data_prep = True  ## skip if using it in monailabel
 
 class seg_pancreas_2p5d(seg_pancreas_base):
 
+    def init(
+        self, args=None, base_dir=None, mask_pancreas_dir=None,
+    ) -> None:
+        
+        self.base_dir = base_dir
+        seg_pancreas_base.init(self, base_dir=base_dir)
+        
+        self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
+        print(f"[seg_pancreas_2p5d Pseudo INIT] meta_key_words {self.meta_key_words}")
+
     def __init__(
-        self, args=None
+        self, args=None, base_dir=None, mask_pancreas_dir=None,
     ) -> None:
         if args is None:
             print("[seg_pancreas_2p5d] USING DEFAULT ARGS")
@@ -171,12 +181,16 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.num_epoch  = 1000
         self.num_epoch = self.num_epoch if self.args.eval is False else 1
 
-        self.base_dir = "/raid/datasets/origin_normalized" if self.args.normalized else "/raid/datasets/origin"
+        base_dir_default = "/raid/datasets/origin_normalized" if self.args.normalized else "/raid/datasets/origin"
+        self.base_dir = base_dir_default if base_dir is None else base_dir
 
         self.image_dir = os.path.join(self.base_dir, 'images_A')
         self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
         # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
-        self.mask_pancreas_dir = "/raid/datasets/425file_normalized_organ_segmentation"
+
+        mask_pancreas_dir_default = "/raid/datasets/425file_normalized_organ_segmentation"
+        self.mask_pancreas_dir = mask_pancreas_dir_default if mask_pancreas_dir is None else mask_pancreas_dir
+
         self.file_format=".nii.gz"
         self.Z_size = 32
         self.Z_kernel = 3
@@ -195,10 +209,10 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         """
         self.cross_entropy = nn.CrossEntropyLoss().to(self.device)
 
-        
+        self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
+        print(f"[seg_pancreas_2p5d INIT] meta_key_words {self.meta_key_words}")
         # 添加检查，如果设置了skip_data_prep标志，就跳过数据准备
         if not hasattr(self.args, 'skip_data_prep') or not self.args.skip_data_prep:
-            self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
             self.prepare_everything()
             
 
@@ -429,9 +443,11 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.time_dict['preprocess'] = end_time1-start_time
 
     
-    def plot_results(self, idx, epoch, suffix="", interval=100, rank=""):
+    def plot_results(self, idx, epoch, suffix="", interval=100, rank="", batch_slicing=slice(None, None, 8), 
+                     log_image_dir=None, name=None, batch_data=None):
         # import pdb;pdb.set_trace()
         # if kwargs is not None and len(kwargs)>0:
         #     kwargs = {k:v[::4] for k,v in kwargs.items()}
-        self.plot_results_2d(idx=idx, epoch=epoch, suffix=suffix, interval=interval, batch_slicing=slice(None, None, 4), rank=rank)
+        self.plot_results_2d(idx=idx, epoch=epoch, suffix=suffix, interval=interval, 
+                             batch_slicing=batch_slicing, rank=rank, log_image_dir=log_image_dir, name=name, batch_data=batch_data)
 
