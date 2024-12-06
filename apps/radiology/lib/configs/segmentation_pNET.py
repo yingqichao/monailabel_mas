@@ -43,25 +43,26 @@ from seg_pancreas_2p5d import (seg_pancreas_2p5d, Args)
 logger = logging.getLogger(__name__)
 
 
-class SegmentationPNET(TaskConfig):
+class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
     def __init__(self):
-        super().__init__()
-        # seg_pancreas_2p5d.__init__(self)
-        self.args = Args()
-        print(f"[lib.configs.SegmentationPNET] Args is: {self.args}")
+        TaskConfig.__init__(self)
+        seg_pancreas_2p5d.__init__(self)
 
         self.epistemic_enabled = None
         self.epistemic_samples = None
 
     def init(self, name: str, model_dir: str, conf: Dict[str, str], planner: Any, **kwargs):
-        super().init(name, model_dir, conf, planner, **kwargs)
+        print(f"[SegmentationPNET init] Calling Pseudo init...")
+        TaskConfig.init(self, name, model_dir, conf, planner, **kwargs)
+        print(f"[seg_pancreas_2p5d init] Calling Pseudo init...")
+        seg_pancreas_2p5d.init(self, base_dir=model_dir)
 
         print(f"[lib.configs.SegmentationPNET] name is: {name}")                   # segmentation_pnet
         print(f"[lib.configs.SegmentationPNET] model_dir is: {model_dir}")         # /home/yingqichao/monailabel/apps/radiology/model
         print(f"[lib.configs.SegmentationPNET] conf is: {conf}")                   # {'models': 'segmentation_pnet'}
         
         ## update info
-        self.base_dir = model_dir
+        self.model_dir = model_dir
 
         # Labels
         self.labels = {
@@ -125,9 +126,9 @@ class SegmentationPNET(TaskConfig):
             upsample_wrapper=WrapUpsample,
             downsample_wrapper=WrapDownsample,
             residual_wrapper=Wrap2p5D,
-            batch_size=1,
-            detach_sub_task=True,
-            metadata_classification=[], #self.meta_key_words,
+            batch_size=self.batch_size,
+            detach_sub_task=self.args.detach_neg,
+            metadata_classification=[] if not self.args.metadata else self.meta_key_words,
             predict_targets = {'main', 'pancreas'}
         )
 
