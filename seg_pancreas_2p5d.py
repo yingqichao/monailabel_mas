@@ -73,13 +73,16 @@ from modified_monai.nets.util import (
     Wrap2p5D, WrapUpsample, WrapDownsample
 )
 import torch.nn.functional as F
+import deepspeed
 
 class Inputs():
     def __init__(self):
         self.main: MetaTensor = None
+        self.negative: MetaTensor = None
 
     def reset(self):
         self.main = None
+        self.negative = None
 
 class Outputs():
     def __init__(self):
@@ -94,10 +97,14 @@ class Labels():
     def __init__(self):
         self.main: MetaTensor = None
         self.pancreas: MetaTensor = None
+        self.main_idx: MetaTensor = None
+        self.negative_idx: MetaTensor = None
 
     def reset(self):
         self.main = None
         self.pancreas = None
+        self.main_idx: MetaTensor = None
+        self.negative_idx: MetaTensor = None
 
 class Batch_data():
     """inputs, outputs, labels of model"""
@@ -168,7 +175,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.batch_data = Batch_data()
         self.spatial_size = 448 #512 or 384
         self.crop_size = 384
-        self.val_spatial_size = 512 #512 or 384
+        self.val_spatial_size = 448 #512 or 384
         self.val_crop_size = 448
         self.batch_size = 1
         self.class_labels = None
@@ -214,6 +221,19 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         # 添加检查，如果设置了skip_data_prep标志，就跳过数据准备
         if not hasattr(self.args, 'skip_data_prep') or not self.args.skip_data_prep:
             self.prepare_everything()
+
+            ## TODO discover training with deepspeed
+            # self.ds_config = {
+            #     "tensor_parallel": {
+            #         "tp_size": 4  # Number of GPUs for tensor parallelism
+            #     },
+            #     "dtype": torch.float16,  # Use mixed precision for memory efficiency
+            # }
+
+            # model_engine, optimizer, _, _ = deepspeed.initialize(args=cmd_args,
+            #                                          model=model,
+            #                                          model_parameters=params)
+
             
 
 
@@ -233,7 +253,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
             strides=(2, 2, 2, 2, 2),
             num_res_units=2,
             kernel_size=5,
-            classification=[1],
+            classification=[1,1,1],
             upsample_wrapper=WrapUpsample,
             downsample_wrapper=WrapDownsample,
             residual_wrapper=Wrap2p5D,
@@ -281,6 +301,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.optimizer = torch.optim.Adam(main_params, self.learning_rate)
         self.optimizer_aux = torch.optim.Adam(aux_params, self.learning_rate)
         self.optimizer_pancreas = torch.optim.Adam(pancreas_param, self.learning_rate)
+        self.optimizers = [self.optimizer_pancreas, self.optimizer, self.optimizer_aux]
 
         return self.model
 
@@ -335,6 +356,15 @@ class seg_pancreas_2p5d(seg_pancreas_base):
     
 
     @torch.enable_grad()
+    def index_l1_prediction(self, loss, info, outputs_idx, labels_idx):
+
+        l1_loss = self.l1_loss(outputs_idx, labels_idx)
+        loss += l1_loss
+        info += f",    idx: {l1_loss.item():.4f}"
+        return loss, info
+
+
+    @torch.enable_grad()
     def inference_for_training(self, epoch):
         self.model.train()
         ## training speed debug
@@ -344,12 +374,15 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.optimizer_aux.zero_grad()
         self.optimizer_pancreas.zero_grad()
         inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
+        labels_idx = self.batch_data.labels.main_idx
         b, c, h, w = labels_main.shape
-        # import pdb;pdb.set_trace()
+
         outputs, aux_outputs = self.model(inputs)
         outputs_main = outputs["main"]
         outputs_pancreas = outputs["pancreas"]
-        outputs_classification = aux_outputs["pos_neg"]
+        outputs_bin_main = aux_outputs["pos_neg"][0]
+        outputs_bin_pancreas = aux_outputs["pos_neg"][1]
+        outputs_slice_idx = aux_outputs["pos_neg"][2]
         lowres_predictions = aux_outputs["lowres_predictions"]
         ## investigate diff between predictions
         output_diff = (self.post_trans(outputs_main)-self.post_trans(outputs_pancreas)).abs().sum()/(b*c*h*w)
@@ -365,12 +398,17 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         segmenting tumor loss (containing classify pos and neg)
         """
         if enable_main_losses:
-            loss, info = self.slicewise_tumor_segment(loss, info, outputs_main, outputs_classification, classify=True)
+            loss, info = self.slicewise_tumor_segment(loss, info, outputs_main)
+            loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_main, labels_main)
+            loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_pancreas, labels_pancreas)
+
+            loss, info = self.index_l1_prediction(loss, info, outputs_slice_idx[:1], labels_idx)
+
             if lowres_predictions is not None:
                 for idx in range(len(lowres_predictions)):
                     _, _, htmp, wtmp = lowres_predictions[idx]["main"].shape
                     labels_down = F.interpolate(labels_main, size=(htmp, wtmp), mode="bilinear", align_corners=False)
-                    loss, info = self.slicewise_tumor_segment(loss, info, lowres_predictions[idx]["main"], None, classify=False, 
+                    loss, info = self.slicewise_tumor_segment(loss, info, lowres_predictions[idx]["main"], 
                                                 signature=f"main_{idx}", labels=labels_down, hyperparam=0.5)
         """
         segmenting pancreas loss (train all the time)
@@ -396,26 +434,90 @@ class seg_pancreas_2p5d(seg_pancreas_base):
 
         # self.scaler.scale(loss).backward()
         # self.scaler.step(self.optimizer)  
+        loss.backward()#retain_graph=True)
+        
+        
         end_time2 = time.time()
         self.time_dict['getloss'] = end_time2-end_time1
 
-        loss.backward()#retain_graph=True)
-        # ###  gradient_clipping
-        nn.utils.clip_grad_norm_(self.model.parameters(), 10)
-        self.optimizer.step()
-        # self.optimizer.zero_grad()
-        # self.optimizer_aux.zero_grad()
-        # loss_aux.backward()
-        self.optimizer_aux.step()
-        self.optimizer_pancreas.step()
         self.batch_data.outputs.main = outputs_main
         self.batch_data.outputs.pancreas = outputs_pancreas
 
-        end_time3 = time.time()
-        self.time_dict['back'] = end_time3-end_time2
+        return loss, info
+
+
+    @torch.enable_grad()
+    def inference_for_training_negative(self, epoch, hyperparam=0.5):
+        """
+        training negative. 
+        skip optimizer zero_grad
+        """
+        self.model.train()
+        # import pdb;pdb.set_trace()
+        inputs, labels_main, labels_pancreas = self.batch_data.inputs.negative, torch.zeros_like(self.batch_data.labels.main), torch.zeros_like(self.batch_data.labels.pancreas)
+        labels_idx = self.batch_data.labels.negative_idx
+        b, c, h, w = labels_main.shape
+
+        outputs, aux_outputs = self.model(inputs)
+        outputs_main = outputs["main"]
+        outputs_pancreas = outputs["pancreas"]
+        outputs_bin_main = aux_outputs["pos_neg"][0]
+        outputs_bin_pancreas = aux_outputs["pos_neg"][1]
+        outputs_slice_idx = aux_outputs["pos_neg"][2]
+        lowres_predictions = aux_outputs["lowres_predictions"]
+
+        loss, info = 0, "-- [log for negative] -- "
+
+        enable_main_losses = (self.args.pretrain is not None or epoch>=self.tumor_wait_epochs)
+        ## filter out zero masks (use 2d metric)
+        """
+        segmenting tumor loss (containing classify pos and neg)
+        """
+        if enable_main_losses:
+            loss, info = self.slicewise_tumor_segment(loss, info, outputs_main,
+                                                      loss_fn=self.bce_with_logit_loss)
+            loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_main, labels_main)
+            loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_pancreas, labels_pancreas)
+
+            loss, info = self.index_l1_prediction(loss, info, outputs_slice_idx[:1], labels_idx)
+
+            if lowres_predictions is not None:
+                for idx in range(len(lowres_predictions)):
+                    _, _, htmp, wtmp = lowres_predictions[idx]["main"].shape
+                    labels_down = F.interpolate(labels_main, size=(htmp, wtmp), mode="bilinear", align_corners=False)
+                    loss, info = self.slicewise_tumor_segment(loss, info, lowres_predictions[idx]["main"], 
+                                                signature=f"main_{idx}", labels=labels_down, hyperparam=0.5,
+                                                loss_fn=self.bce_with_logit_loss)
+        """
+        segmenting pancreas loss (train all the time)
+        """
+        if self.args.pancreas:
+            loss, info = self.slicewise_pancreas_segment(loss, info, outputs_pancreas, hyperparam=1,
+                                                         loss_fn=self.bce_with_logit_loss)
+            if lowres_predictions is not None:
+                for idx in range(len(lowres_predictions)):
+                    _, _, htmp, wtmp = lowres_predictions[idx]["pancreas"].shape
+                    labels_down = F.interpolate(labels_pancreas, size=(htmp, wtmp), mode="bilinear", align_corners=False)
+                    loss, info = self.slicewise_pancreas_segment(loss, info, lowres_predictions[idx]["pancreas"],
+                                                signature=f"pan_{idx}", labels=labels_down, hyperparam=0.5,
+                                                loss_fn=self.bce_with_logit_loss)
+
+            # ## positive in pancreas but negative in tumor, add this loss as supervision
+            # loss, info = self.slicewise_pancreas_not_tumor_supervision(loss, info, outputs_pancreas)
+        
+        """
+        metadata classification (commented out for negative training)
+        """
+        # if self.args.metadata and enable_main_losses:
+        #     loss, info = self.predict_metadata(loss, info, inputs, aux_outputs)
+
+
+        # self.scaler.scale(loss).backward()
+        # self.scaler.step(self.optimizer) 
+        loss *= hyperparam
+        loss.backward()#retain_graph=True)
 
         return loss, info
-    
 
     def preprocessing(self, batch_data: list):
         self.batch_data.reset()
@@ -429,8 +531,10 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         start_time = time.time()
 
         self.batch_data.reset()
-        self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas = batch_data
-
+        if len(batch_data)==6:
+            self.batch_data.inputs.main, self.batch_data.labels.main_idx, self.batch_data.inputs.negative, self.batch_data.labels.negative_idx, self.batch_data.labels.main, self.batch_data.labels.pancreas = batch_data
+        else:
+            self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas = batch_data
         self.pancreas_label_adjustment()
 
         (self.batch_data.inputs.main,) = self.window_adjust(inputs=[self.batch_data.inputs.main])
@@ -439,11 +543,15 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.batch_data.labels.main = self.batch_data.labels.main.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
         self.batch_data.labels.pancreas = self.batch_data.labels.pancreas.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
 
+        if len(batch_data)==6:
+            (self.batch_data.inputs.negative,) = self.window_adjust(inputs=[self.batch_data.inputs.negative])
+            self.batch_data.inputs.negative = self.batch_data.inputs.negative.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
+
         end_time1 = time.time()
         self.time_dict['preprocess'] = end_time1-start_time
 
     
-    def plot_results(self, idx, epoch, suffix="", interval=100, rank="", batch_slicing=slice(None, None, 8), 
+    def plot_results(self, idx, epoch, suffix="", interval=10, rank="", batch_slicing=slice(None, None, 8), 
                      log_image_dir=None, name=None, batch_data=None):
         # import pdb;pdb.set_trace()
         # if kwargs is not None and len(kwargs)>0:

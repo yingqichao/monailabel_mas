@@ -71,13 +71,14 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
         }
 
         # Model Files
+        model_name = "best_2p5d_default_1207pred_forcesave_59.pth"
         self.path = [
-            os.path.join(self.model_dir, f"{name}.pt"),  # pretrained
-            os.path.join(self.model_dir, f"{name}.pt"),  # published ## high priority
+            os.path.join(self.model_dir, model_name),  # pretrained
+            os.path.join(self.model_dir, model_name),  # published ## high priority
         ]
 
         ## remove the ddp "module." prefix
-        state_dict = torch.load(self.path[0])
+        state_dict = torch.load(self.path[0], map_location="cpu")
         from collections import OrderedDict
 
         new_state_dict = OrderedDict()
@@ -122,7 +123,7 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
             strides=(2, 2, 2, 2, 2),
             num_res_units=2,
             kernel_size=5,
-            classification=[1],
+            classification=[1,1,1],
             upsample_wrapper=WrapUpsample,
             downsample_wrapper=WrapDownsample,
             residual_wrapper=Wrap2p5D,

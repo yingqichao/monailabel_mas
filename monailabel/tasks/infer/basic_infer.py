@@ -459,6 +459,8 @@ class BasicInferTask(InferTask):
             elif statbuf:
                 logger.warning(f"Reload model from cache.  Prev ts: {cached[1]}; Current ts: {statbuf.st_mtime}")
 
+        import torch.nn as nn
+        network: nn.Module
         if network is None:
             if self.network:
                 network = copy.deepcopy(self.network)
