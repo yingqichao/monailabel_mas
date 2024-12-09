@@ -168,13 +168,14 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         w_left, w_right = (neww-oriw)//2, (neww-oriw)-(neww-oriw)//2
         h, w = newh, neww
 
-        data = F.pad(data, (0,0,w_left,w_right,h_left,w_right,0,0,0,0))
+        data = F.pad(data, (0,0,w_left,w_right,h_left,h_right,0,0,0,0))
         # data = F.interpolate(data, size=(h, w, s), mode="trilinear", align_corners=False)
 
         print(f"{data.min()} {data.max()}")
         pred_main: MetaTensor = data.clone().zero_()
         pred_pancreas: MetaTensor = data.clone().zero_()
-        all_slices_posneg = torch.zeros((s,1),device=data.device)
+        slices_main_posneg = torch.zeros((s,1),device=data.device)
+        slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
 
         slices_per_inference = 32
         while slices_per_inference>=8:
@@ -193,6 +194,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
                     val_outputs_main = val_outputs["main"]
                     val_outputs_pancreas = val_outputs["pancreas"]
                     outputs_classification = aux_outputs["pos_neg"][0]
+                    outputs_bin_pancreas = aux_outputs["pos_neg"][1]
+                    outputs_slice_idx = aux_outputs["pos_neg"][2]
                     lowres_predictions = aux_outputs["lowres_predictions"]
 
                     # val_outputs_main = self.post_trans(val_outputs_main)
@@ -207,15 +210,18 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
                     if start==0:
                         pred_main.data[..., start:start+slices_per_inference-2] = val_outputs_main[..., :slices_per_inference-2]  ## discard the end 2 slices
                         pred_pancreas.data[..., start:start+slices_per_inference-2] = val_outputs_pancreas[..., :slices_per_inference-2]
-                        all_slices_posneg[start:start+slices_per_inference-2, :] = outputs_classification[:slices_per_inference-2, :]
+                        slices_main_posneg[start:start+slices_per_inference-2, :] = outputs_classification[:slices_per_inference-2, :]
+                        slices_pancreas_posneg[start:start+slices_per_inference-2, :] = outputs_bin_pancreas[:slices_per_inference-2, :]
                     elif end==s:
                         pred_main.data[..., start+2:start+slices_per_inference] = val_outputs_main[..., 2:]  ## discard the leading 2 slices
                         pred_pancreas.data[..., start+2:start+slices_per_inference] = val_outputs_pancreas[..., 2:]
-                        all_slices_posneg[start+2:start+slices_per_inference, :] = outputs_classification[2:, :]
+                        slices_main_posneg[start+2:start+slices_per_inference, :] = outputs_classification[2:, :]
+                        slices_pancreas_posneg[start+2:start+slices_per_inference, :] = outputs_bin_pancreas[2:, :]
                     else:
                         pred_main.data[..., start+2:start+slices_per_inference-2] = val_outputs_main[..., 2: slices_per_inference-2]     ## discard both leading and end 2 slices
                         pred_pancreas.data[..., start+2:start+slices_per_inference-2] = val_outputs_pancreas[..., 2: slices_per_inference-2]
-                        all_slices_posneg[start+2:start+slices_per_inference-2, :] = outputs_classification[2: slices_per_inference-2, :]
+                        slices_main_posneg[start+2:start+slices_per_inference-2, :] = outputs_classification[2: slices_per_inference-2, :]
+                        slices_pancreas_posneg[start+2:start+slices_per_inference-2, :] = outputs_bin_pancreas[2: slices_per_inference-2, :]
                 break
             except torch.cuda.OutOfMemoryError as e:
                 print(f"[SegmentationPNET inferer OOM] reduce from {slices_per_inference} to {slices_per_inference//2}")
@@ -247,9 +253,15 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         """
         for debugging
         """
-        self.all_slices_posneg = all_slices_posneg.squeeze()
-        score_list = [f"{item:3f}" for item in self.all_slices_posneg.cpu().tolist()]
+        self.slices_main_posneg = slices_main_posneg.squeeze()
+        self.slices_pancreas_posneg = slices_pancreas_posneg.squeeze()
+        score_list = [f"{item:3f}" for item in self.slices_main_posneg.cpu().tolist()]
+        score_list_pancreas = [f"{item:3f}" for item in self.slices_pancreas_posneg.cpu().tolist()]
+        print(f"------------------------------------------------------")
         print(f"[inferer debug pos_neg score] {score_list}")
+        print(f"------------------------------------------------------")
+        print(f"[inferer debug pos_neg score pancreas] {score_list_pancreas}")
+        print(f"------------------------------------------------------")
         self.batch_data = Batch_data()
         print(f"[inferer debug after inference data] {data.max()} {data.min()} {data.shape}")
         print(f"[inferer debug after inference pred_main] {pred_main.max()} {pred_main.min()} {pred_main.shape}")
@@ -393,22 +405,26 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         latency_post = time.time() - start
 
         """
-        postprocess main prediction according to pos-neg
+        postprocess: 1. main prediction according to pos-neg
         """
-        orih, oriw, _ = data['pred'][0].shape
-        condition = (self.all_slices_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
+        orih, oriw, _ = data['pred'].data[0].shape
+        condition = (self.slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
         # print(f"condition size: {condition.shape}")
-        data['pred'][0] = torch.where(condition, data['pred'][0], torch.zeros_like(data['pred'][0]))
-        # for i in range(s):
-        #     if all_slices_posneg[i]<self.pos_thresh:
-        #         data['pred'].data[0, ..., i] = torch.zeros_like(pred_main.data[..., i])
+        data['pred'].data[0] = torch.where(condition, data['pred'].data[0], torch.zeros_like(data['pred'].data[0]))
+        condition = (self.slices_pancreas_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
+        data['pred'].data[1] = torch.where(condition, data['pred'].data[1], torch.zeros_like(data['pred'].data[1]))
+        """
+        postprocess: 2. main should be within pancreas, and hide pncreas if overlapped with main
+        """
+        data['pred'].data[0] = torch.where(data['pred'].data[1]>0, data['pred'].data[0], torch.zeros_like(data['pred'].data[0]))
+        data['pred'].data[1] = torch.where(data['pred'].data[0]==0, data['pred'].data[1], torch.zeros_like(data['pred'].data[1]))
 
          ############### debugging
         # print(data)
         # print(f"[lib.infers.SegmentationPNET] data type: {type(data['pred'])}")
         print(f"[lib.infers.SegmentationPNET] AFTER POSTPROCESS: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
-        print(f"Number of pred_main: {(data['pred'][0]>0).sum()}")
-        print(f"Number of pred_pancreas: {(data['pred'][1]>0).sum()}")
+        print(f"Number of pred_main: {(data['pred'].data[0]>0).sum()}")
+        print(f"Number of pred_pancreas: {(data['pred'].data[1]>0).sum()}")
 
         """
         prediction combine from two channels to one (is it necessary ??)
