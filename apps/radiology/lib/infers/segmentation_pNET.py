@@ -431,7 +431,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         """
         data['pred'].data[0] = torch.where((data['pred'].data[0]==0)&(data['pred'].data[1]>0), 2., data['pred'].data[0])
         data['pred'].data = data['pred'].data[0]
-        if self.skip_writer or strtobool(data.get("skip_writer")):
+        if self.skip_writer or strtobool(data.get("skip_writer"), "False"):
             return None, dict(data)
 
         start = time.time()
