@@ -67,7 +67,11 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
         # Labels
         self.labels = {
             "PNET": 1,
-            "pancreas": 2,
+            "pancreas_no_pnet": 2,
+            "FP_PNET":3,
+            "FP_PNET_slicewise": 4,
+            "FP_pancreas_slicewise":5,
+
         }
 
         # Model Files

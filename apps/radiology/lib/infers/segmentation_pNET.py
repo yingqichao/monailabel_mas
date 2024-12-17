@@ -105,7 +105,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         """
         settings from seg 2p5d
         """
-        self.pos_thresh = 0.75
+        self.pos_thresh = 0.5
         self.val_spatial_size = 512 #512 or 384
         self.val_crop_size = 448
         self.Z_size = None
@@ -341,12 +341,14 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         begin = time.time()
         req = copy.deepcopy(self._config)
         req.update(request)
+        req["result_extension"] = ".seg.nrrd"
+        print(f"[lib.infers.SegmentationPNET] request: {request}")
 
         # device
         device = name_to_device(req.get("device", "cuda"))
         req["device"] = device
 
-        logger.setLevel(req.get("logging", "INFO").upper())
+        logger.setLevel(logging.DEBUG) #req.get("logging", "INFO").upper())
         if req.get("image") is not None and isinstance(req.get("image"), str):
             logger.info(f"Infer Request (final): {req}")
             data = copy.deepcopy(req)
@@ -403,34 +405,60 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         if callback_run_post_transforms:
             data = callback_run_post_transforms(data)
         latency_post = time.time() - start
+        raw_pred_pnet = data['pred'].data[0]
+        raw_pred_pancreas = data['pred'].data[1]
 
+
+        sum_raw_pnet = (raw_pred_pnet>0).sum()
+        sum_raw_pancreas = (raw_pred_pancreas>0).sum()
+        print(f"[lib.infers.SegmentationPNET] AFTER POSTPROCESS: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
+        print(f"[RAW Output] Number of pred_main: {sum_raw_pnet}")
+        print(f"[RAW Output] Number of pred_pancreas: {sum_raw_pancreas}")
+        
+        
         """
         postprocess: 1. main prediction according to pos-neg
         """
         orih, oriw, _ = data['pred'].data[0].shape
         condition = (self.slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
-        # print(f"condition size: {condition.shape}")
-        data['pred'].data[0] = torch.where(condition, data['pred'].data[0], torch.zeros_like(data['pred'].data[0]))
+        pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
+        ## class 4: FP_PNET_slicewise
+        pred_fp_pnet_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pnet), raw_pred_pnet)
+
         condition = (self.slices_pancreas_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
-        data['pred'].data[1] = torch.where(condition, data['pred'].data[1], torch.zeros_like(data['pred'].data[1]))
+        pred_pancreas = torch.where(condition, raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
+        ## class 5: FP_pancreas_slicewise
+        pred_fp_pancreas_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pancreas), raw_pred_pancreas)
         """
         postprocess: 2. main should be within pancreas, and hide pncreas if overlapped with main
         """
-        data['pred'].data[0] = torch.where(data['pred'].data[1]>0, data['pred'].data[0], torch.zeros_like(data['pred'].data[0]))
-        data['pred'].data[1] = torch.where(data['pred'].data[0]==0, data['pred'].data[1], torch.zeros_like(data['pred'].data[1]))
+        ## class 1: pnet recall
+        pred_pnet = torch.where((pred_pnet>0)&(pred_pancreas>0), pred_pnet, 0.)
+        ## class 2: pancreas recall
+        pred_pancreas_no_pnet = torch.where((pred_pnet==0)&(pred_pancreas>0), pred_pancreas, 0.)
+        ## class 3: pnet fp
+        pred_fp_pnet = torch.where((pred_pnet>0)&(pred_pancreas==0), pred_pnet, 0.)
 
-         ############### debugging
-        # print(data)
-        # print(f"[lib.infers.SegmentationPNET] data type: {type(data['pred'])}")
-        print(f"[lib.infers.SegmentationPNET] AFTER POSTPROCESS: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
-        print(f"Number of pred_main: {(data['pred'].data[0]>0).sum()}")
-        print(f"Number of pred_pancreas: {(data['pred'].data[1]>0).sum()}")
+        sum_pred_pnet = (pred_pnet>0).sum()
+        sum_pred_pancreas_no_pnet = (pred_pancreas_no_pnet>0).sum()
+        sum_pred_fp_pnet = (pred_fp_pnet>0).sum()
+        sum_pred_fp_pnet_slicewise = (pred_fp_pnet_slicewise>0).sum()
+        sum_pred_fp_pancreas_slicewise = (pred_fp_pancreas_slicewise>0).sum()
+        print(f"[ACTUAL Output] Number of pred_pnet: {sum_pred_pnet} {100*sum_pred_pnet/sum_raw_pnet}%")
+        print(f"[ACTUAL Output] Number of pred_pancreas_no_pnet: {sum_pred_pancreas_no_pnet}  {100*sum_pred_pancreas_no_pnet/sum_raw_pancreas}%")
+        print(f"[ACTUAL Output] Number of pred_fp_pnet: {sum_pred_fp_pnet}  {100*sum_pred_fp_pnet/sum_raw_pnet}%")
+        print(f"[ACTUAL Output] Number of pred_fp_pnet_slicewise: {sum_pred_fp_pnet_slicewise}  {100*sum_pred_fp_pnet_slicewise/sum_raw_pnet}%")
+        print(f"[ACTUAL Output] Number of pred_fp_pancreas_slicewise: {sum_pred_fp_pancreas_slicewise}  {100*sum_pred_fp_pancreas_slicewise/sum_raw_pancreas}%")
+
 
         """
-        prediction combine from two channels to one (is it necessary ??)
+        aggregation of all channels into one
         """
-        data['pred'].data[0] = torch.where((data['pred'].data[0]==0)&(data['pred'].data[1]>0), 2., data['pred'].data[0])
-        data['pred'].data = data['pred'].data[0]
+        data['pred'].data = pred_pnet
+        data['pred'].data += pred_pancreas_no_pnet*2
+        data['pred'].data += pred_fp_pnet*3
+        data['pred'].data += pred_fp_pnet_slicewise*4
+        data['pred'].data += pred_fp_pancreas_slicewise*5
         if self.skip_writer or strtobool(data.get("skip_writer")):
             return None, dict(data)
 
@@ -438,6 +466,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         print(data.keys())
         print(f"[lib.infers.SegmentationPNET] shape of data: {data['pred'].shape} {type(data['pred'])}")
         result_file_name, result_json = self.writer(data)
+        print(f"[lib.infers.SegmentationPNET] result_file_name: {result_file_name}")
+        print(f"[lib.infers.SegmentationPNET] result_json: {result_json}")
         if callback_writer:
             data = callback_writer(data)
         latency_write = time.time() - start
