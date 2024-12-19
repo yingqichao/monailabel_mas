@@ -38,15 +38,15 @@ from modified_monai.nets.util import (
     Wrap2p5D, WrapUpsample, WrapDownsample
 )
 from seg_pancreas import seg_pancreas_base
-from seg_pancreas_2p5d import (seg_pancreas_2p5d, Args)
-
+# from seg_pancreas_2p5d import (seg_pancreas_2p5d, Args)
+from seg_pancreas_2p5d_dual import (seg_pancreas_2p5d_dual, Args)
 logger = logging.getLogger(__name__)
 
 
-class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
+class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_dual):
     def __init__(self):
         TaskConfig.__init__(self)
-        seg_pancreas_2p5d.__init__(self)
+        seg_pancreas_2p5d_dual.__init__(self)
 
         self.epistemic_enabled = None
         self.epistemic_samples = None
@@ -55,7 +55,7 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
         print(f"[SegmentationPNET init] Calling Pseudo init...")
         TaskConfig.init(self, name, model_dir, conf, planner, **kwargs)
         print(f"[seg_pancreas_2p5d init] Calling Pseudo init...")
-        seg_pancreas_2p5d.init(self, base_dir=model_dir)
+        seg_pancreas_2p5d_dual.init(self, base_dir=model_dir)
 
         print(f"[lib.configs.SegmentationPNET] name is: {name}")                   # segmentation_pnet
         print(f"[lib.configs.SegmentationPNET] model_dir is: {model_dir}")         # /home/yingqichao/monailabel/apps/radiology/model
@@ -77,7 +77,11 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
         """
         Model Files
         """
-        model_name = "best_2p5d_default_1207pred_forcesave_59.pth"
+        ########### 2p5d_dual (deprecated)
+        model_name = "best_2p5d_dual_default_dual_forcesave_89.pth"
+        # model_name = "best_2p5d_dual_default_dual_forcesave_19.pth"
+        ########### 2p5d (deprecated)
+        # model_name = "best_2p5d_default_1207pred_forcesave_59.pth"
         # model_name = "best_2p5d_default_1207pred_0.62806_0.61002_299.pth"
 
 
@@ -123,25 +127,7 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
         #     num_res_units=2,
         #     norm="batch",
         # )
-        from modified_monai.nets.Unet import UNet
-        print(f"[lib.configs.SegmentationPNET] loading from modified_monai.nets.Unet import UNet ")
-        self.network = UNet(
-            spatial_dims=2,
-            in_channels=1,
-            out_channels=1,
-            channels=(16, 32, 64, 128, 256, 512),
-            strides=(2, 2, 2, 2, 2),
-            num_res_units=2,
-            kernel_size=5,
-            classification=[1,1,1],
-            upsample_wrapper=WrapUpsample,
-            downsample_wrapper=WrapDownsample,
-            residual_wrapper=Wrap2p5D,
-            batch_size=self.batch_size,
-            detach_sub_task=self.args.detach_neg,
-            metadata_classification=[] if not self.args.metadata else self.meta_key_words,
-            predict_targets = {'main', 'pancreas'}
-        )
+        self.init_model_for_monailabel()
 
         # Others
         self.epistemic_enabled = strtobool(conf.get("epistemic_enabled", "false"))

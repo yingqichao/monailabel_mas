@@ -127,6 +127,12 @@ def get_local_rank():
 
 class seg_pancreas_base():
 
+    def init(
+        self, args=None, base_dir=None, mask_pancreas_dir=None,
+    ) -> None:
+        
+        print(f"[seg_pancreas_base Pseudo INIT] did nothing.")
+
     def __init__(
         self, args
     ) -> None:
@@ -154,6 +160,7 @@ class seg_pancreas_base():
         self.l1_loss = nn.L1Loss().to(self.device)
         self.is_master_process = idist.get_local_rank() == 0
         self.train_rate = 0.9
+        self.optimizers = []
         """
         task-related variables
         """
@@ -178,6 +185,7 @@ class seg_pancreas_base():
         self.metadata_path = None
 
         self.tumor_wait_epochs = -1
+        self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
 
 
     def prepare_data(self):
@@ -190,32 +198,46 @@ class seg_pancreas_base():
         raise NotImplementedError("please implement prepare_losses")
     
     def prepare_metadata(self):
-        if self.metadata_path is None:
-            self.metadata_path = os.path.join(self.base_dir, "processed_test.csv")
+        self.metadata_path = os.path.join(self.base_dir, "processed_test.csv")
 
-        df = pd.read_csv(self.metadata_path, sep=',')  # Skip the second row
+        if os.path.exists(self.metadata_path):
+            df = pd.read_csv(self.metadata_path, sep=',')  # Skip the second row
 
-        labels_size, labels_G, labels_diag_kw = {}, {}, {}
-        with open(os.path.join(self.base_dir, "key_words.txt"), "r") as f:
-            res = f.readlines()
-            key_words = res[0].split(",")
+            labels_size, labels_G, labels_diag_kw = {}, {}, {}
+            with open(os.path.join(self.base_dir, "key_words.txt"), "r") as f:
+                res = f.readlines()
+                key_words = res[0].split(",")
 
-        for (key, size, G, labels) in zip(df.iloc[:, 1],df.iloc[:, 6],df.iloc[:, 7],df.iloc[:, 9].apply(lambda x: [int(item) for item in x.split(",")])):
-            # print(f"{key}, {size}, {G}, {labels}")
-            try:
-                labels_size[key] = float(size)
-            except ValueError as e:
-                labels_size[key] = 0.
-            labels_G[key] = int(G)-1
-            kw_dict = {}
-            for idx, kw in enumerate(key_words):
-                kw_dict[kw] = float(labels[idx])
-            labels_diag_kw[key] = kw_dict
+            for (key, size, G, labels) in zip(df.iloc[:, 1],df.iloc[:, 6],df.iloc[:, 7],df.iloc[:, 9].apply(lambda x: [int(item) for item in x.split(",")])):
+                # print(f"{key}, {size}, {G}, {labels}")
+                try:
+                    labels_size[key] = float(size)
+                except ValueError as e:
+                    labels_size[key] = 0.
+                labels_G[key] = int(G)-1
+                kw_dict = {}
+                for idx, kw in enumerate(key_words):
+                    kw_dict[kw] = float(labels[idx])
+                labels_diag_kw[key] = kw_dict
 
-        return labels_size, labels_G, labels_diag_kw, key_words
+            print(f"[seg_pancreas_base.prepare_metadata] FILE FOUND: {self.metadata_path}.")
+
+            return labels_size, labels_G, labels_diag_kw, key_words
+        else:
+            print(f"[seg_pancreas_base.prepare_metadata] FILE NOT FOUND: {self.metadata_path}. RETURN NOTHING.")
+
+            return None, None, None, None
 
     
     def prepare_everything(self):
+        """
+        prepare :
+        - dataset and loader
+        - metric
+        - post transform
+        - model
+        - loss
+        """
         positive_training_stuff, positive_val_stuff, test_stuff, negative_training_stuff, negative_val_stuff = self.prepare_data()
         self.train_ds, self.train_sampler, self.train_loader = positive_training_stuff
         self.val_ds, self.val_loader = positive_val_stuff
@@ -234,8 +256,6 @@ class seg_pancreas_base():
         }
         if self.args.pancreas:
             self.dice_metric['pancreas'] = DCE(include_background=False, reduction="mean", get_not_nans=False)
-
-        self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
 
         self.model: UNet = self.prepare_model(pretrain=self.args.pretrain)
         self.best_metric = -1
@@ -287,6 +307,9 @@ class seg_pancreas_base():
     def inference_for_training(self, epoch):
         raise NotImplementedError("please implement inference_for_training")
     
+    def inference_for_training_negative(self, epoch):
+        raise NotImplementedError("please implement inference_for_training_negative")
+    
     """
         Output: val_outputs (dice_metric automatically consumes metric)
     """
@@ -319,7 +342,7 @@ class seg_pancreas_base():
     def test_loop(self, epoch="infer"):
         print(f"start testing for epoch {epoch}")
         self.model.eval()
-        for idx_test, test_data in enumerate(self.test_loader):
+        for idx_test, test_data in enumerate(tqdm(self.test_loader, disable=not self.is_master_process)):
             # import pdb;pdb.set_trace()
             test_images = test_data.to(self.device)
 
@@ -340,7 +363,7 @@ class seg_pancreas_base():
             val_images = None
             val_labels = None
             val_outputs = None
-            for idx_val, batch_data in enumerate(self.val_loader):
+            for idx_val, batch_data in enumerate(tqdm(self.val_loader, disable=not self.is_master_process)):
                 batch_data: list = [item.to(self.device) for item in batch_data]
 
                 self.preprocessing_with_labels(batch_data)
@@ -373,7 +396,9 @@ class seg_pancreas_base():
                 self.best_metric_epoch = epoch + 1
                 if idist.get_local_rank()==0:
                     model_name = f"best_{self.args.mode}_{self.args.model}_{self.args.signature}_{self.best_metric:.5f}_{metric_pancreas:.5f}_{self.best_metric_epoch}.pth"
-                    torch.save(self.model.state_dict(), os.path.join("/raid/monai_ckpt", self.args.mode, model_name))
+                    log_ckpt_dir = os.path.join("/raid/monai_ckpt", self.args.mode)
+                    os.makedirs(log_ckpt_dir, exist_ok=True)
+                    torch.save(self.model.state_dict(), os.path.join(log_ckpt_dir, model_name))
                     print("saved new best metric model")
             
             print(
@@ -434,12 +459,13 @@ class seg_pancreas_base():
             with torch.enable_grad():
                 epoch_loss = 0
                 step = 0
-                for batch_data in tqdm(self.train_loader, disable=not self.is_master_process):
+                for idx_train, batch_data in enumerate(tqdm(self.train_loader, disable=not self.is_master_process)):
                     ## get data loading time
                     end_time1 = time.time()
                     self.time_dict['load'] = end_time1-start_time
 
                     step += 1
+                    # import pdb;pdb.set_trace()
                     batch_data: list = [item.to(self.device) for item in batch_data]
 
                     self.preprocessing_with_labels(batch_data=batch_data)
@@ -447,15 +473,27 @@ class seg_pancreas_base():
                     # print(f"{self.batch_data.labels.pancreas.min()} {self.batch_data.labels.pancreas.max()}")
                     # import pdb;pdb.set_trace()
                     loss, info = self.inference_for_training(epoch=epoch)
+                    tqdm.write(f"Epoch: {epoch}, {info}")
+
+                    """
+                    grad clip and step
+                    """
+                    end_time2 = time.time()
+                    nn.utils.clip_grad_norm_(self.model.parameters(), 10)
+                    for optimizer in self.optimizers:
+                        optimizer.step()
+
+                    end_time3 = time.time()
+                    self.time_dict['back'] = end_time3-end_time2
                     
                     epoch_loss += loss.item()
                     epoch_len = len(self.train_ds) // self.train_loader.batch_size
-                    tqdm.write(f"Epoch: {epoch}, {info}")
                     if not self.args.disable_tb:
                         self.writer.add_scalar("train_loss", loss.item(), epoch_len * epoch + step)
 
                     start_time=time.time()
-                    print(f"{self.time_dict}")
+
+                    self.plot_results(idx_train, epoch, interval=100, suffix="_train", rank=str(idist.get_local_rank()))
                 
                 epoch_loss /= step
                 epoch_loss_values.append(epoch_loss)
@@ -528,13 +566,17 @@ class seg_pancreas_base():
                 # ScaleIntensity(),
                 EnsureChannelFirst(),
                 # RandSpatialCrop((self.spatial_size, self.spatial_size, 64), random_size=False),
-                # RandRotate90(prob=0.5, spatial_axes=(0, 2)),
+                # RandRotate90(prob=0.5, spatial_axes=(0, 1)),
                 RandSpatialCrop(
                         output_size=(self.spatial_size, self.spatial_size, self.Z_size), 
-                        crop_size=(self.crop_size, self.crop_size, self.Z_size),
+                        # crop_size=(self.crop_size, self.crop_size, self.Z_size),
                         slice_dict=Z_location, 
                         stride_slice=self.stride_slice,
-                        num_masks=len(segs_train_list)
+                        num_masks=len(segs_train_list),
+                        with_slice_ids = True,
+                        get_negative = 1,
+                        rand_rotate=True,
+                        rand_flip=True,
                     ),
             ]
         )
@@ -542,13 +584,15 @@ class seg_pancreas_base():
             [
                 EnsureChannelFirst(),
                 # RandSpatialCrop((self.spatial_size, self.spatial_size, 64), random_size=False),
-                # RandRotate90(prob=0.5, spatial_axes=(0, 2)),
+                # RandRotate90(prob=0.5, spatial_axes=(0, 1)),
                 RandSpatialCrop(
                         output_size=(self.spatial_size, self.spatial_size, self.Z_size), 
-                        crop_size=(self.crop_size, self.crop_size, self.Z_size),
+                        # crop_size=(self.crop_size, self.crop_size, self.Z_size),
                         slice_dict=Z_location, 
                         stride_slice=self.stride_slice,
-                        num_masks=len(segs_train_list)
+                        num_masks=len(segs_train_list),
+                        rand_rotate=True,
+                        rand_flip=True,
                     ),
             ]
         )
@@ -558,7 +602,7 @@ class seg_pancreas_base():
                 EnsureChannelFirst(),
                 RandSpatialCrop(
                         output_size=(self.val_spatial_size, self.val_spatial_size, self.Z_size), 
-                        crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
+                        # crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
                         slice_dict=Z_location, # if idist.get_local_rank()==0 else None, 
                         stride_slice=self.stride_slice, # if idist.get_local_rank()==0 else None, 
                         num_masks=len(segs_train_list), # if idist.get_local_rank()==0 else None, 
@@ -571,7 +615,7 @@ class seg_pancreas_base():
                 EnsureChannelFirst(),
                 RandSpatialCrop(
                         output_size=(self.val_spatial_size, self.val_spatial_size, self.Z_size), 
-                        crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
+                        # crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
                         slice_dict=Z_location, # if idist.get_local_rank()==0 else None, 
                         stride_slice=self.stride_slice, # if idist.get_local_rank()==0 else None, 
                         num_masks=len(segs_train_list), # if idist.get_local_rank()==0 else None, 
@@ -592,7 +636,7 @@ class seg_pancreas_base():
             pin_memory=True,
             sampler=train_sampler,
             drop_last=True,
-            prefetch_factor=4
+            prefetch_factor=2
         )
         # create a validation data loader
         val_ds = ImageDataset(images_val[:], segs_val_list, transform=val_imtrans, seg_transform=val_imtrans)
@@ -616,9 +660,10 @@ class seg_pancreas_base():
                 [
                     # ScaleIntensity(), 
                     EnsureChannelFirst(),
+                    # RandRotate90(prob=0.5, spatial_axes=(0, 1)),
                     RandSpatialCrop(
                         output_size=(self.val_spatial_size, self.val_spatial_size, self.Z_size), 
-                        crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
+                        # crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
                         slice_dict=None, 
                     ),
                 ]
@@ -711,7 +756,7 @@ class seg_pancreas_base():
             pin_memory=True,
             sampler=train_sampler,
             drop_last=True,
-            prefetch_factor=4
+            prefetch_factor=2
             )
         val_ds = ArrayDataset(images_val, val_imtrans, segs_val_list, val_segtrans)
         val_loader = DataLoader(val_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
@@ -737,7 +782,7 @@ class seg_pancreas_base():
                 num_workers=4, 
                 pin_memory=True,
                 drop_last=True,
-                prefetch_factor=4
+                prefetch_factor=2
                 )
             negative_val_ds = ArrayDataset(negative_val, val_imtrans)
             negative_val_loader = DataLoader(negative_val_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
@@ -780,21 +825,32 @@ class seg_pancreas_base():
             images.save(name)
 
 
-    def plot_results_2d(self, idx, epoch, suffix="", interval=100, batch_slicing=slice(None, None, 1), rank=""):
-        if self.val_print_interval is not None:
-            interval = self.val_print_interval
+    def plot_results_2d(self, idx, epoch, suffix="", interval=1, batch_slicing=slice(None, None, 1), rank="", 
+                        log_image_dir=None, name=None, batch_data=None):
+        # if self.val_print_interval is not None:
+        #     interval = self.val_print_interval
         
         ### create dir if non-exist
-        log_image_dir = os.path.join("/raid/monai_outputs/runs", f"{self.args.mode}{suffix}_output")
+        if log_image_dir is None:
+            log_image_dir_default = os.path.join("/raid/monai_outputs/runs", f"{self.args.mode}{suffix}_output")
+            log_image_dir = log_image_dir_default
         os.makedirs(log_image_dir, exist_ok=True)
 
-        name = os.path.join(log_image_dir, f"{epoch}_{idx}_{self.args.mode}_{self.args.model}_{self.args.signature}_{rank}.png")
+        if name is None:
+            name_default = os.path.join(log_image_dir, f"{epoch}_{idx}_{self.args.mode}_{self.args.model}_{self.args.signature}_{rank}.png")
+            name = os.path.join(log_image_dir, name_default)
+        else:
+            name = os.path.join(log_image_dir, name)
+
+        if batch_data is None:
+            batch_data = self.batch_data
+
         if idx % interval == 0:
             # import pdb;pdb.set_trace()
-            ori_img = self.batch_data.inputs.main.as_tensor()[batch_slicing]
+            ori_img = batch_data.inputs.main.as_tensor()[batch_slicing]
             images = stitch_images(
                 postprocess(ori_img),
-                *[postprocess_overlay(img=ori_img, mask=v.as_tensor()[batch_slicing]) for v in self.batch_data], # customized iterate over labels and outputs
+                *[postprocess_overlay(img=ori_img, mask=v.as_tensor()[batch_slicing]) for v in batch_data], # customized iterate over labels and outputs
                 img_per_row=1
             )
             print('\nsaving sample: ' + name)
@@ -816,12 +872,12 @@ class seg_pancreas_base():
         ## check tumor mask within pancreas mask
         tumor_mask = self.batch_data.labels.main
 
-        intersect = torch.where((pancreas_mask>0)&(tumor_mask>0), 1., 0.).sum()
-        intersect_rate = intersect/tumor_mask.sum()
+        # intersect = torch.where((pancreas_mask>0)&(tumor_mask>0), 1., 0.).sum()
+        # intersect_rate = intersect/tumor_mask.sum()
 
-        if intersect_rate<0.5:
+        # if intersect_rate<0.5:
             ## pancreas have very few interset with the marked tumor. reject the pancreas mask
-            pancreas_mask = torch.zeros_like(pancreas_mask)
+            # pancreas_mask = torch.zeros_like(pancreas_mask)
         
         pancreas_mask = torch.where((pancreas_mask>0)|(tumor_mask>0), 1., 0.)
         
@@ -865,19 +921,23 @@ class seg_pancreas_base():
         return loss, info
     
 
-    def classificate_positive_negative_slices(self, loss, info, output_classification, indices_main, hyperparam=0.01):
-
+    def classificate_positive_negative_slices(self, loss, info, output_classification, labels, hyperparam=0.01):
+        indices_main = torch.sum(labels, dim=tuple(range(1, labels.dim())))>10 ## exceeds 10 pixels
         class_labels = indices_main[..., None].float()
-        loss_class = self.class_loss(output_classification[0], class_labels)
+        loss_class = self.class_loss(output_classification, class_labels)
 
         ### aggregate to total loss
         loss += (1 if self.args.detach_neg else hyperparam)*loss_class
-        info += f",    class_loss: {loss_class.item():.4f}"
+        info += f",    class: {loss_class.item():.4f}"
         return loss, info
 
 
-    def slicewise_tumor_segment(self, loss, info, outputs_main, output_classification, classify=True, positive_only=False,
-                                signature="train_loss", labels=None, hyperparam=1.):
+    def slicewise_tumor_segment(self, loss, info, outputs_main, positive_only=False,
+                                signature="main", labels=None, hyperparam=1.,
+                                loss_fn=None):
+        if loss_fn is None:
+            loss_fn = self.seg_loss
+
         inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
         if labels is not None:
             ## in case we downsample the labels
@@ -890,7 +950,8 @@ class seg_pancreas_base():
         loss_seg = 0
         if positive_only:
             if indices_main.sum()>0:
-                loss_main_seg = self.seg_loss(outputs_metric[:], labels_main_metric)
+                loss_main_seg = 0.5*loss_fn(outputs_metric[:], labels_main_metric)
+                loss_main_seg += 0.5*self.bce_with_logit_loss(outputs_metric[:], labels_main_metric)
                 loss_seg += hyperparam*loss_main_seg
             else:
                 # import pdb;pdb.set_trace()
@@ -898,22 +959,23 @@ class seg_pancreas_base():
                 loss_seg += hyperparam*0.2*loss_main_seg
         else:
             loss_main_seg = 0
-            loss_main_seg += 0.5*self.seg_loss(outputs_main[:], labels_main)
+            loss_main_seg += 0.5*loss_fn(outputs_main[:], labels_main)
             loss_main_seg += 0.5*self.bce_with_logit_loss(outputs_main[:], labels_main)
             loss_seg += hyperparam*loss_main_seg
 
         ### aggregate to total loss
         loss += loss_seg
         info += f",    {signature}: {loss_seg.item():.4f}"
-        if signature=="train_loss":
+        if signature=="main":
             info += f",    pos_main: {indices_main.sum().item():.1f}"
-        if classify:
-            loss, info = self.classificate_positive_negative_slices(loss, info, output_classification, indices_main)
         return loss, info
     
 
     def slicewise_pancreas_segment(self, loss, info, outputs_pancreas, hyperparam=1., positive_only=False,
-                                   signature="panc_loss", labels=None):
+                                   signature="panc", labels=None, 
+                                   loss_fn=None):
+        if loss_fn is None:
+            loss_fn = self.seg_loss
         
         inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
         if labels is not None:
@@ -927,7 +989,8 @@ class seg_pancreas_base():
         loss_panc = 0
         if positive_only:
             if indices_pancreas.sum()>0:
-                loss_panc_seg = self.seg_loss(outputs_metric_pancreas[:], labels_pancreas_metric)
+                loss_panc_seg = 0.5*loss_fn(outputs_metric_pancreas[:], labels_pancreas_metric)
+                loss_panc_seg += 0.5*self.bce_with_logit_loss(outputs_metric_pancreas[:], labels_pancreas_metric)
                 loss_panc += loss_panc_seg
             else:
                 # import pdb;pdb.set_trace()
@@ -935,14 +998,14 @@ class seg_pancreas_base():
                 loss_panc += 0.2*loss_panc_seg
         else:
             loss_panc_seg = 0
-            loss_panc_seg += 0.5*self.seg_loss(outputs_pancreas[:], labels_pancreas)
+            loss_panc_seg += 0.5*loss_fn(outputs_pancreas[:], labels_pancreas)
             loss_panc_seg += 0.5*self.bce_with_logit_loss(outputs_pancreas[:], labels_pancreas)
             loss_panc += loss_panc_seg
         
         ### aggregate to total loss
         loss += hyperparam*loss_panc
         info += f",    {signature}: {loss_panc.item():.4f}"
-        if signature=="panc_loss":
+        if signature=="panc":
             info += f",    pos_tumor: {indices_pancreas.sum().item():.1f}"
         return loss, info
 
@@ -958,7 +1021,7 @@ class seg_pancreas_base():
             labels_PnT = labels_main[indices_pancreas_not_main]
             outputs_PnT = outputs_main[indices_pancreas_not_main]
             loss_PnT += self.bce_with_logit_loss(outputs_PnT[:], labels_PnT)
-            info += f",    PnT_loss: {loss_PnT.item():.4f}"
+            info += f",    PnT: {loss_PnT.item():.4f}"
         
         ### aggregate to total loss
         loss += hyperparam * loss_PnT
@@ -1061,6 +1124,10 @@ if __name__ == "__main__":
         from seg_pancreas_2p5d import seg_pancreas_2p5d
         pancreas_module = seg_pancreas_2p5d(args=args)
         print("seg_pancreas_2p5d created")
+    elif args.mode=="2p5d_dual":
+        from seg_pancreas_2p5d_dual import seg_pancreas_2p5d_dual
+        pancreas_module = seg_pancreas_2p5d_dual(args=args)
+        print("seg_pancreas_2p5d_dual created")
     else:
         pancreas_module = seg_pancreas_base(args=args)
 

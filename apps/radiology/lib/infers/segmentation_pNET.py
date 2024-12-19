@@ -66,7 +66,8 @@ from monai.transforms import (
     KeepLargestConnectedComponent
 )
 from tqdm import tqdm
-from seg_pancreas_2p5d import (seg_pancreas_2p5d, Batch_data)
+# from seg_pancreas_2p5d import (seg_pancreas_2p5d, Batch_data)
+from seg_pancreas_2p5d_dual import (seg_pancreas_2p5d_dual, Batch_data)
 from seg_pancreas import seg_pancreas_base
 from totalsegmentator.python_api import totalsegmentator
 import threading
@@ -85,7 +86,7 @@ class ReturnValueThread(threading.Thread):
         return self.result
 
 
-class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
+class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
     """
     This provides Inference Engine for pre-trained spleen segmentation (UNet) model over MSD Dataset.
     """
@@ -114,7 +115,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
             **kwargs,
         )
         # self.model_dir = model_dir
-        seg_pancreas_2p5d.__init__(self)
+        seg_pancreas_2p5d_dual.__init__(self)
         self.target_spacing = target_spacing
 
         """
@@ -162,7 +163,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
 
 
     def inferer(self, data=None) -> Inferer:
-        pred = super().inferer(data=data)
+        pred = seg_pancreas_2p5d_dual.inferer(self, data=data)
         return pred
     
 
@@ -314,18 +315,20 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         consumes the outputs
         """
         seg_img = thread.join()
-        raw_pred_pancreas = torch.from_numpy(seg_img).to(device=data['pred'].device)
+        pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=data['pred'].device)
         latency_post = time.time() - start
         raw_pred_pnet = data['pred'].data[0]
-        # raw_pred_pancreas = data['pred'].data[1]
+        raw_pred_pancreas = data['pred'].data[1]
 
 
         sum_raw_pnet = (raw_pred_pnet>0).sum()
         sum_raw_pancreas = (raw_pred_pancreas>0).sum()
+        sum_raw_pancreas_totalseg = (pancreas_from_totalseg>0).sum()
         print(f"[lib.infers.SegmentationPNET] AFTER POSTPROCESS: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
         print(f"[RAW Output] Number of pred_main: {sum_raw_pnet}")
         print(f"[RAW Output] Number of pred_pancreas: {sum_raw_pancreas}")
-        
+        print(f"[RAW Output] Number of pancreas_from_totalseg: {sum_raw_pancreas_totalseg}")
+
         
         """
         postprocess: 1. main prediction according to pos-neg
@@ -335,17 +338,17 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d):
         # condition = (self.slices_pancreas_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
         # pred_pancreas = torch.where(condition, raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
         # pred_fp_pancreas_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pancreas), raw_pred_pancreas)
-        pred_pancreas = raw_pred_pancreas
-        pred_fp_pancreas_slicewise = torch.zeros_like(raw_pred_pancreas)
+        pred_pancreas = pancreas_from_totalseg
+        pred_fp_pancreas_slicewise = torch.where((pred_pancreas==0)&(raw_pred_pancreas>0), raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
 
         ## class 4: FP_PNET_slicewise
-        # condition = (self.slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
+        condition_pnet_slicewise = (self.slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
         # pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
         # pred_fp_pnet_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pnet), raw_pred_pnet)
         mask_sum_pancreas = pred_pancreas.sum(dim=(0, 1))
         condition = (mask_sum_pancreas > 0).unsqueeze(0).unsqueeze(0).expand(orih, oriw, oris)
         pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
-        pred_fp_pnet_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pnet), raw_pred_pnet)
+        pred_fp_pnet_slicewise = torch.where((~condition)&(condition_pnet_slicewise), raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
         """
         postprocess: 2. main should be within pancreas, and hide pncreas if overlapped with main
         """

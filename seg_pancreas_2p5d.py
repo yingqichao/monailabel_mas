@@ -128,6 +128,19 @@ class Batch_data():
         self.labels.reset()
 
 
+class Args:
+    mode = "2p5d"
+    pretrain = ""
+    model = "default"
+    signature = "2p5d_latest"
+    disable_tb = True
+    detach_neg = True
+    normalized = True
+    pancreas = True
+    metadata = True
+    eval = None
+    skip_data_prep = True  ## skip if using it in monailabel
+
 class seg_pancreas_2p5d(seg_pancreas_base):
 
     def __init__(
@@ -187,6 +200,27 @@ class seg_pancreas_2p5d(seg_pancreas_base):
 
     def prepare_data(self):
         return self.prepare_data_typical_3d()
+    
+    def init_model_for_monailabel(self):
+        from modified_monai.nets.Unet import UNet
+        print(f"[lib.configs.SegmentationPNET] loading from modified_monai.nets.Unet import UNet ")
+        self.network = UNet(
+            spatial_dims=2,
+            in_channels=1,
+            out_channels=1,
+            channels=(16, 32, 64, 128, 256, 512),
+            strides=(2, 2, 2, 2, 2),
+            num_res_units=2,
+            kernel_size=5,
+            classification=[1,1,1],
+            upsample_wrapper=WrapUpsample,
+            downsample_wrapper=WrapDownsample,
+            residual_wrapper=Wrap2p5D,
+            batch_size=self.batch_size,
+            detach_sub_task=self.args.detach_neg,
+            metadata_classification=[] if not self.args.metadata else self.meta_key_words,
+            predict_targets = {'main', 'pancreas'}
+        )
     
 
     def prepare_model(self, pretrain=None):
