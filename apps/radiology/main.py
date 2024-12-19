@@ -110,6 +110,15 @@ class MyApp(MONAILabelApp):
             version=monailabel.__version__,
         )
 
+    def next_sample(self, request):
+        res = super().next_sample(request)
+
+        """
+        if we need to do some pre-model-inference events such as running totalsegmentor in the bg. include them here.
+        """
+
+        return res
+
     def init_datastore(self) -> Datastore:
         datastore = super().init_datastore()
         if self.heuristic_planner:

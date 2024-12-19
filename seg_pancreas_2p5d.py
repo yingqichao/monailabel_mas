@@ -340,6 +340,139 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         self.batch_data.outputs.pancreas = val_outputs_pancreas
 
     @torch.no_grad()
+    def inferer(self, data: MetaTensor=None):
+        # return SlidingWindowInferer(
+        #     roi_size=[160, 160, 160],
+        #     sw_batch_size=1,
+        #     overlap=0.25,
+        # )
+        b, c, orih, oriw, s = data.shape
+        # h, w = self.roi_size[0], self.roi_size[1]
+        self.network.eval()
+
+        print(f"[inferer debug before inference] {data.max()} {data.min()} {data.shape}")
+
+        # (data,) = self.window_adjust(inputs=[data])
+        """
+        since UNET downsampled five times with stride 2, 2-D shape should be divisable by 32
+        """
+        newh = (orih//32+1)*32
+        neww = (oriw//32+1)*32
+        h_left, h_right = (newh-orih)//2, (newh-orih)-(newh-orih)//2
+        w_left, w_right = (neww-oriw)//2, (neww-oriw)-(neww-oriw)//2
+        h, w = newh, neww
+
+        data = F.pad(data, (0,0,w_left,w_right,h_left,h_right,0,0,0,0))
+        # data = F.interpolate(data, size=(h, w, s), mode="trilinear", align_corners=False)
+
+        print(f"{data.min()} {data.max()}")
+        pred_main: MetaTensor = data.clone().zero_()
+        pred_pancreas: MetaTensor = data.clone().zero_()
+        slices_main_posneg = torch.zeros((s,1),device=data.device)
+        slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
+
+        slices_per_inference = 32
+        while slices_per_inference>=8:
+            try:
+                for i in tqdm(range(0, s, slices_per_inference-2-2)):
+                    start = min(i, s-slices_per_inference) #max(0, i - 2)
+                    end = start+slices_per_inference #min(i+slices_per_inference, s)
+                    
+                    
+                    input_slice = data[:, :, :, :, start:end]
+                    
+                    input_slice = input_slice.permute(0,4,1,2,3).reshape(b * input_slice.shape[-1], c, h, w)
+                    
+                    # Forward pass
+                    val_outputs, aux_outputs = self.network(input_slice, test=True) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
+                    val_outputs_main = val_outputs["main"]
+                    val_outputs_pancreas = val_outputs["pancreas"]
+                    outputs_classification = aux_outputs["pos_neg"][0]
+                    outputs_bin_pancreas = aux_outputs["pos_neg"][1]
+                    outputs_slice_idx = aux_outputs["pos_neg"][2]
+                    lowres_predictions = aux_outputs["lowres_predictions"]
+
+                    # val_outputs_main = self.post_trans(val_outputs_main)
+                    # print(f"Number of pred_main: {(val_outputs_main>0).sum()}")
+                    # val_outputs_pancreas = self.post_trans(val_outputs_pancreas)
+                    # print(f"Number of pred_pancreas: {(val_outputs_pancreas>0).sum()}")
+                    
+                    val_outputs_main = val_outputs_main.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
+                    val_outputs_pancreas = val_outputs_pancreas.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
+                    
+                    # Update prediction
+                    if start==0:
+                        pred_main.data[..., start:start+slices_per_inference-2] = val_outputs_main[..., :slices_per_inference-2]  ## discard the end 2 slices
+                        pred_pancreas.data[..., start:start+slices_per_inference-2] = val_outputs_pancreas[..., :slices_per_inference-2]
+                        slices_main_posneg[start:start+slices_per_inference-2, :] = outputs_classification[:slices_per_inference-2, :]
+                        slices_pancreas_posneg[start:start+slices_per_inference-2, :] = outputs_bin_pancreas[:slices_per_inference-2, :]
+                    elif end==s:
+                        pred_main.data[..., start+2:start+slices_per_inference] = val_outputs_main[..., 2:]  ## discard the leading 2 slices
+                        pred_pancreas.data[..., start+2:start+slices_per_inference] = val_outputs_pancreas[..., 2:]
+                        slices_main_posneg[start+2:start+slices_per_inference, :] = outputs_classification[2:, :]
+                        slices_pancreas_posneg[start+2:start+slices_per_inference, :] = outputs_bin_pancreas[2:, :]
+                    else:
+                        pred_main.data[..., start+2:start+slices_per_inference-2] = val_outputs_main[..., 2: slices_per_inference-2]     ## discard both leading and end 2 slices
+                        pred_pancreas.data[..., start+2:start+slices_per_inference-2] = val_outputs_pancreas[..., 2: slices_per_inference-2]
+                        slices_main_posneg[start+2:start+slices_per_inference-2, :] = outputs_classification[2: slices_per_inference-2, :]
+                        slices_pancreas_posneg[start+2:start+slices_per_inference-2, :] = outputs_bin_pancreas[2: slices_per_inference-2, :]
+                break
+            except torch.cuda.OutOfMemoryError as e:
+                print(f"[SegmentationPNET inferer OOM] reduce from {slices_per_inference} to {slices_per_inference//2}")
+                slices_per_inference = slices_per_inference//2
+
+        ## rescale, post_trans and merge mask
+        # pred_main = F.interpolate(pred_main, size=(orih, oriw, s), mode="trilinear", align_corners=False)
+        # pred_pancreas = F.interpolate(pred_pancreas, size=(orih, oriw, s), mode="trilinear", align_corners=False)
+        # print("----------------------------------------------------")
+        # ## 1 is pNET, 2 is pancreas
+        # pred = torch.where((pred_main==0)&(pred_pancreas>0), 2., pred_main)
+        
+        # # pred = pred[0, 0]
+
+        # # ## reshape from [b*d, c, 512, 512] to [c, 512, 512, d]
+        # # image_np =  (pred.detach().cpu()) #.numpy()).astype(np.int32)
+
+        
+        # # import itk
+        # # image_np = itk.Image[itk.RGBPixel[itk.UC], int].New(image_np)
+
+        """
+        redo the interpolation
+        """
+        pred_main = pred_main[..., h_left:-h_right, w_left:-w_right, :]
+        pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
+        data = data[..., h_left:-h_right, w_left:-w_right, :]
+
+        """
+        for debugging
+        """
+        self.slices_main_posneg = slices_main_posneg.squeeze()
+        self.slices_pancreas_posneg = slices_pancreas_posneg.squeeze()
+        score_list = [f"{item:3f}" for item in self.slices_main_posneg.cpu().tolist()]
+        score_list_pancreas = [f"{item:3f}" for item in self.slices_pancreas_posneg.cpu().tolist()]
+        print(f"------------------------------------------------------")
+        print(f"[inferer debug pos_neg score] {score_list}")
+        print(f"------------------------------------------------------")
+        print(f"[inferer debug pos_neg score pancreas] {score_list_pancreas}")
+        print(f"------------------------------------------------------")
+        self.batch_data = Batch_data()
+        print(f"[inferer debug after inference data] {data.max()} {data.min()} {data.shape}")
+        print(f"[inferer debug after inference pred_main] {pred_main.max()} {pred_main.min()} {pred_main.shape}")
+        print(f"[inferer debug after inference pred_pancreas] {pred_pancreas.max()} {pred_pancreas.min()} {pred_pancreas.shape}")
+        # print(f"shape: {(b, c, orih, oriw, s )}")
+        self.batch_data.inputs.main = data.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw)
+        self.batch_data.outputs.main = self.post_trans(pred_main.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw))
+        self.batch_data.outputs.pancreas = self.post_trans(pred_pancreas.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw))
+        log_image_dir = os.path.join(os.getcwd(), "apps", "radiology", "logs")
+        print(f"[CWD LOG] {log_image_dir}")
+        self.plot_results(0, 0, interval=100, rank="", batch_slicing=slice(None, None, 8), 
+                          log_image_dir=log_image_dir, name="debug.png", batch_data=self.batch_data)
+
+        pred_main.data = torch.cat([pred_main, pred_pancreas], dim=1)
+        return pred_main[0]
+
+    @torch.no_grad()
     def inference_for_testing(self):
         self.model.eval()
         inputs = self.batch_data.inputs.main

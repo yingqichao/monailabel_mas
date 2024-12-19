@@ -70,12 +70,18 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d):
             "pancreas_no_pnet": 2,
             "FP_PNET":3,
             "FP_PNET_slicewise": 4,
-            "FP_pancreas_slicewise":5,
+            "FP_pancreas_slicewise": 5,
 
         }
 
-        # Model Files
+        """
+        Model Files
+        """
         model_name = "best_2p5d_default_1207pred_forcesave_59.pth"
+        # model_name = "best_2p5d_default_1207pred_0.62806_0.61002_299.pth"
+
+
+
         self.path = [
             os.path.join(self.model_dir, model_name),  # pretrained
             os.path.join(self.model_dir, model_name),  # published ## high priority
