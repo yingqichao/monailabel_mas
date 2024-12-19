@@ -1,5 +1,4 @@
 from totalsegmentator.python_api import totalsegmentator
-
 from multiprocessing import freeze_support
 
 def main():
