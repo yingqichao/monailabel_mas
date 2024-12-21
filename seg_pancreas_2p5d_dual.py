@@ -453,14 +453,16 @@ class seg_pancreas_2p5d_dual(seg_pancreas_base):
         print(f"[DEBUG] size of pred_main: {pred_main.shape}")
         return pred_main, slices_main_posneg
     
+    # from apps.radiology.lib.infers.segmentation_pNET import ReturnValueThread
     @torch.no_grad()
-    def inferer(self, data: MetaTensor=None):
+    def inferer(self, data: MetaTensor=None, thread=None):
         # return SlidingWindowInferer(
         #     roi_size=[160, 160, 160],
         #     sw_batch_size=1,
         #     overlap=0.25,
         # )
         b, c, orih, oriw, s = data.shape
+        print(f"[ORIGINAL SHAPE] {data.shape}")
         # h, w = self.roi_size[0], self.roi_size[1]
         self.network.eval()
 
@@ -482,21 +484,30 @@ class seg_pancreas_2p5d_dual(seg_pancreas_base):
         print(f"{data.min()} {data.max()}")
         pred_main: MetaTensor = data.clone().zero_()
         # pred_pancreas: MetaTensor = data.clone().zero_()
-        # self.slices_main_posneg = torch.zeros((s,1),device=data.device)
-        # self.slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
+        # slices_main_posneg = torch.zeros((s,1),device=data.device)
+        # slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
 
         """
         first input image and zeros, predict pancreas
         """
-        pred_pancreas, self.slices_pancreas_posneg = self.sliding_window_slicewise_infer(data=data, input_aux=None)
+        pred_pancreas, slices_pancreas_posneg = self.sliding_window_slicewise_infer(data=data, input_aux=None)
+        condition = (self.post_trans(slices_pancreas_posneg) >= 0.5)[None, None, None, None].repeat(b, c, newh, neww, 1)
+        pred_pancreas.data = torch.where(condition, pred_pancreas.data, torch.zeros_like(pred_pancreas.data))
         """
         then input image and predicted pancreas, predict pnet
         """
-        print(f"shape of slices_pancreas_posneg {self.slices_pancreas_posneg.shape}")
-        condition = (self.post_trans(self.slices_pancreas_posneg) >= 0.5)[None, None, None, None].repeat(b, c, newh, neww, 1)
-        
-        pred_pancreas.data = torch.where(condition, pred_pancreas.data, torch.zeros_like(pred_pancreas.data))
-        pred_main, self.slices_main_posneg = self.sliding_window_slicewise_infer(data=data, input_aux=pred_pancreas)
+        print(f"shape of slices_pancreas_posneg {slices_pancreas_posneg.shape}")
+
+        ## wait for results from totalseg
+        print(f"[seg_pancreas_2p5d_dual] WAIT FOR results from totalseg")
+        seg_img = thread.join()
+        print(f"[seg_pancreas_2p5d_dual] GOT results from totalseg")
+        pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=pred_pancreas.device)[None, None]
+        pancreas_from_totalseg = F.pad(pancreas_from_totalseg, (0,0,w_left,w_right,h_left,h_right,0,0,0,0))
+
+        print(f"[SHAPE] {data.shape} {pancreas_from_totalseg.shape} {pred_pancreas.shape}")
+
+        pred_main, slices_main_posneg = self.sliding_window_slicewise_infer(data=data, input_aux=pancreas_from_totalseg) # originally pred_pancreas
 
 
         ## rescale, post_trans and merge mask
@@ -521,14 +532,15 @@ class seg_pancreas_2p5d_dual(seg_pancreas_base):
         pred_main = pred_main[..., h_left:-h_right, w_left:-w_right, :]
         pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
         data = data[..., h_left:-h_right, w_left:-w_right, :]
+        pancreas_from_totalseg = pancreas_from_totalseg[..., h_left:-h_right, w_left:-w_right, :]
 
         """
         for debugging
         """
-        # self.slices_main_posneg = slices_main_posneg.squeeze()
-        # self.slices_pancreas_posneg = slices_pancreas_posneg.squeeze()
-        # score_list = [f"{item:3f}" for item in self.slices_main_posneg.cpu().tolist()]
-        # score_list_pancreas = [f"{item:3f}" for item in self.slices_pancreas_posneg.cpu().tolist()]
+        # slices_main_posneg = slices_main_posneg.squeeze()
+        # slices_pancreas_posneg = slices_pancreas_posneg.squeeze()
+        # score_list = [f"{item:3f}" for item in slices_main_posneg.cpu().tolist()]
+        # score_list_pancreas = [f"{item:3f}" for item in slices_pancreas_posneg.cpu().tolist()]
         # print(f"------------------------------------------------------")
         # print(f"[inferer debug pos_neg score] {score_list}")
         # print(f"------------------------------------------------------")
@@ -548,7 +560,7 @@ class seg_pancreas_2p5d_dual(seg_pancreas_base):
         #                   log_image_dir=log_image_dir, name="debug.png", batch_data=self.batch_data)
 
         pred_main.data = torch.cat([pred_main, pred_pancreas], dim=1)
-        return pred_main[0]
+        return pred_main[0], (pancreas_from_totalseg[0,0], slices_main_posneg, slices_pancreas_posneg)
 
 
     @torch.enable_grad()

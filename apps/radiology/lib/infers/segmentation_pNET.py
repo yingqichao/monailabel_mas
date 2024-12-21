@@ -136,7 +136,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
             EnsureTyped(keys="image", device=data.get("device") if data else None),
             EnsureChannelFirstd(keys="image"),
             # Orientationd(keys="image", axcodes="RAS"),    ## why this should be commented ???
-            Spacingd(keys="image", pixdim=self.target_spacing, allow_missing_keys=True),
+            # Spacingd(keys="image", pixdim=self.target_spacing, allow_missing_keys=True),
             ScaleIntensityRanged(keys="image", a_min=-75, a_max=175, b_min=0.0, b_max=1.0, clip=True),
             # ScaleIntensityd(keys="image", minv=-1.0, maxv=1.0),
             # RandSpatialCrop(
@@ -162,12 +162,12 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         ]
 
 
-    def inferer(self, data=None) -> Inferer:
-        pred = seg_pancreas_2p5d_dual.inferer(self, data=data)
+    def inferer(self, data=None, thread=None) -> Inferer:
+        pred = seg_pancreas_2p5d_dual.inferer(self, data=data, thread=thread)
         return pred
     
 
-    def run_inferer(self, data: Dict[str, Any], convert_to_batch=True, device="cuda"):
+    def run_inferer(self, data: Dict[str, Any], convert_to_batch=True, device="cuda", thread=None):
         """
         Run Inferer over pre-processed Data.  Derive this logic to customize the normal behavior.
         In some cases, you want to implement your own for running chained inferers over pre-processed data
@@ -191,7 +191,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
             with torch.no_grad():
                 # need to be without batch dim
                 print(f"[lib.infers.SegmentationPNET] shape of input: {inputs.shape} {type(inputs)}")
-                outputs = self.inferer(data=inputs)
+                outputs, aux_outputs = self.inferer(data=inputs, thread=thread)
 
             if device.startswith("cuda"):
                 torch.cuda.empty_cache()
@@ -207,7 +207,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         else:
             # consider them as callable transforms
             pass #data = run_transforms(data, inferer, log_prefix="INF", log_name="Inferer")
-        return data
+        return data, aux_outputs
     
     def run_totalsegmentator(self, input_path, output_path="temp.nii.gz"):
         from nibabel.nifti1 import Nifti1Image
@@ -217,8 +217,12 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         # print(f"type: {type(seg_img)}")
         # print(f"shape: {seg_img.shape}")
 
-        seg_img: np.ndarray =  seg_img.get_fdata().astype(np.float32)/7  ## numpy 
-        print(f"[TotalSegmentator finish] seg_img max: {seg_img.max()}")
+        seg_img: np.ndarray =  seg_img.get_fdata().astype(np.float32)  ## numpy 
+
+        ### normalize to [0,1]
+        seg_img = seg_img / seg_img.max()
+
+        print(f"[TotalSegmentator finish] seg_img max: {seg_img.max()} shape: {seg_img.shape}")
         return seg_img
 
     def __call__(
@@ -259,8 +263,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         """
         run totalsegmentor in the background
         """
-        thread = ReturnValueThread(target=self.run_totalsegmentator, args=(req.get("image"),))
-        thread.start()
+        self.thread = ReturnValueThread(target=self.run_totalsegmentator, args=(req.get("image"),))
+        self.thread.start()
         print(f"[lib.infers.SegmentationPNET] running totalsegmentator in the bg. path: {req.get('image')}")
 
         # callbacks useful in case of pipeliens to consume intermediate output from each of the following stages
@@ -291,7 +295,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         if self.type == InferType.DETECTION:
             data = self.run_detector(data, device=device)
         else:
-            data = self.run_inferer(data, device=device)
+            data, aux_outputs = self.run_inferer(data, device=device, thread=self.thread)
+            pancreas_from_totalseg, slices_main_posneg, slices_pancreas_posneg = aux_outputs
 
         print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
 
@@ -314,8 +319,6 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         """
         consumes the outputs
         """
-        seg_img = thread.join()
-        pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=data['pred'].device)
         latency_post = time.time() - start
         raw_pred_pnet = data['pred'].data[0]
         raw_pred_pancreas = data['pred'].data[1]
@@ -335,14 +338,14 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         """
         orih, oriw, oris = data['pred'].data[0].shape
         ## class 5: FP_pancreas_slicewise
-        # condition = (self.slices_pancreas_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
+        condition = (slices_pancreas_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
         # pred_pancreas = torch.where(condition, raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
         # pred_fp_pancreas_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pancreas), raw_pred_pancreas)
         pred_pancreas = pancreas_from_totalseg
-        pred_fp_pancreas_slicewise = torch.where((pred_pancreas==0)&(raw_pred_pancreas>0), raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
+        pred_fp_pancreas_slicewise = torch.where((pred_pancreas==0)&(raw_pred_pancreas>0)&condition, raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
 
         ## class 4: FP_PNET_slicewise
-        condition_pnet_slicewise = (self.slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
+        condition_pnet_slicewise = (slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
         # pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
         # pred_fp_pnet_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pnet), raw_pred_pnet)
         mask_sum_pancreas = pred_pancreas.sum(dim=(0, 1))
@@ -357,7 +360,9 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
         ## class 2: pancreas recall
         pred_pancreas_no_pnet = torch.where((pred_pnet==0)&(pred_pancreas>0), pred_pancreas, 0.)
         ## class 3: pnet fp
-        pred_fp_pnet = torch.where((pred_pnet>0)&(pred_pancreas==0), pred_pnet, 0.)
+        # pred_fp_pnet = torch.where((pred_pnet>0)&(pred_pancreas==0), pred_pnet, 0.)
+        condition = (pred_pancreas.sum(dim=(0,1)) > 0).unsqueeze(0).unsqueeze(0).expand(orih, oriw, oris)
+        pred_fp_pnet = torch.where((pred_pnet>0)&(~condition), pred_pnet, 0.)
 
         sum_pred_pnet = (pred_pnet>0).sum()
         sum_pred_pancreas_no_pnet = (pred_pancreas_no_pnet>0).sum()

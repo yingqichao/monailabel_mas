@@ -78,7 +78,7 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_dual):
         Model Files
         """
         ########### 2p5d_dual (deprecated)
-        model_name = "best_2p5d_dual_default_dual_forcesave_89.pth"
+        model_name = "best_2p5d_dual_default_dual_forcesave_109.pth"
         # model_name = "best_2p5d_dual_default_dual_forcesave_19.pth"
         ########### 2p5d (deprecated)
         # model_name = "best_2p5d_default_1207pred_forcesave_59.pth"
