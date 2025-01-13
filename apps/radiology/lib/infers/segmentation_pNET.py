@@ -67,7 +67,7 @@ from monai.transforms import (
 )
 from tqdm import tqdm
 # from seg_pancreas_2p5d import (seg_pancreas_2p5d, Batch_data)
-from seg_pancreas_2p5d_dual import (seg_pancreas_2p5d_dual, Batch_data)
+from seg_pancreas_2p5d_pe import (seg_pancreas_2p5d_pe, Batch_data)
 from seg_pancreas import seg_pancreas_base
 from totalsegmentator.python_api import totalsegmentator
 import threading
@@ -86,7 +86,7 @@ class ReturnValueThread(threading.Thread):
         return self.result
 
 
-class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
+class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
     """
     This provides Inference Engine for pre-trained spleen segmentation (UNet) model over MSD Dataset.
     """
@@ -115,7 +115,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
             **kwargs,
         )
         # self.model_dir = model_dir
-        seg_pancreas_2p5d_dual.__init__(self)
+        seg_pancreas_2p5d_pe.__init__(self)
         self.target_spacing = target_spacing
 
         """
@@ -163,7 +163,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_dual):
 
 
     def inferer(self, data=None, thread=None) -> Inferer:
-        pred = seg_pancreas_2p5d_dual.inferer(self, data=data, thread=thread)
+        pred = seg_pancreas_2p5d_pe.inferer(self, data=data, thread=thread)
         return pred
     
 

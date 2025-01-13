@@ -39,14 +39,14 @@ from modified_monai.nets.util import (
 )
 from seg_pancreas import seg_pancreas_base
 # from seg_pancreas_2p5d import (seg_pancreas_2p5d, Args)
-from seg_pancreas_2p5d_dual import (seg_pancreas_2p5d_dual, Args)
+from seg_pancreas_2p5d_pe import (seg_pancreas_2p5d_pe, Args)
 logger = logging.getLogger(__name__)
 
 
-class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_dual):
+class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_pe):
     def __init__(self):
         TaskConfig.__init__(self)
-        seg_pancreas_2p5d_dual.__init__(self)
+        seg_pancreas_2p5d_pe.__init__(self)
 
         self.epistemic_enabled = None
         self.epistemic_samples = None
@@ -55,7 +55,8 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_dual):
         print(f"[SegmentationPNET init] Calling Pseudo init...")
         TaskConfig.init(self, name, model_dir, conf, planner, **kwargs)
         print(f"[seg_pancreas_2p5d init] Calling Pseudo init...")
-        seg_pancreas_2p5d_dual.init(self, base_dir=model_dir)
+        seg_pancreas_2p5d_pe.__init__(self)
+        # seg_pancreas_2p5d_pe.init(self, base_dir=model_dir)
 
         print(f"[lib.configs.SegmentationPNET] name is: {name}")                   # segmentation_pnet
         print(f"[lib.configs.SegmentationPNET] model_dir is: {model_dir}")         # /home/yingqichao/monailabel/apps/radiology/model
@@ -78,7 +79,8 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_dual):
         Model Files
         """
         ########### 2p5d_dual (deprecated)
-        model_name = "best_2p5d_dual_default_dual_forcesave_109.pth"
+        # model_name = "best_2p5d_dual_default_dual_forcesave_109.pth"
+        model_name = "best_2p5d_dual_default_dual_256_96_0.44642_0.58826_20.pth"
         # model_name = "best_2p5d_dual_default_dual_forcesave_19.pth"
         ########### 2p5d (deprecated)
         # model_name = "best_2p5d_default_1207pred_forcesave_59.pth"

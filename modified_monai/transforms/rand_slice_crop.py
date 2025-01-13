@@ -58,13 +58,21 @@ from monai.utils import (
     look_up_option,
     pytorch_after,
 )
-
+from utils.util import OrderedYaml, get_local_rank
 from monai.transforms.croppad.array import (
     Crop, CenterSpatialCrop
 )
 import ignite.distributed as idist
 import os
 import torch.nn.functional as F
+from options.base_args import Args
+from utils.util import OrderedYaml, get_local_rank
+import seg_pancreas_argparse
+args: Args = seg_pancreas_argparse.args
+initial_args = seg_pancreas_argparse.initial_args
+logger = seg_pancreas_argparse.logger
+logger_debug = seg_pancreas_argparse.logger_debug
+
 
 class RandSpatialCrop(Randomizable, Crop):
     """
@@ -97,133 +105,455 @@ class RandSpatialCrop(Randomizable, Crop):
     def __init__(
         self,
         output_size: Sequence[int] | int,
-        slice_dict: dict = None,
+        # gt_pancreas_location: dict = None,
+        has_gt: bool = False,
         # max_output_size: Sequence[int] | int | None = None,
         # random_center: bool = True,
         # random_size: bool = False,
         lazy: bool = False,
         stride_slice: int = 1,
-        num_masks: int = 1,
-        skip_cropping: bool = False,
-        crop_size: Sequence[int] | int = None
+        with_slice_ids: bool = False,
+        get_negative: int = 0,
+        rand_rotate: bool = False,
+        rand_flip: bool = False,
+        visualize_all_clips: bool = False,
+        rescale_niftii: bool = False,
+        # crop_size: Sequence[int] | int = None
     ) -> None:
         super().__init__(lazy)
         self.output_size = output_size
-        self.slice_dict = slice_dict
+        self.gt_tumor_roi_loc = {}
         self.stride_slice = stride_slice
-        self.num_masks = num_masks
-        self.skip_cropping = skip_cropping
         ## if we have gt then we train and eval in RoI
         ## otherwise we evenly split slices into GPUs for eval
-        self.has_gt = (self.slice_dict is not None)
-        self.crop_size = output_size if crop_size is None else crop_size
-            
+        self.has_gt = has_gt
+        self.get_negative = get_negative # if all_clips is not None else self.output_size[-1]
+        self.with_slice_ids = with_slice_ids
+        self.rand_rotate = rand_rotate
+        self.rand_flip = rand_flip
+        self.visualize_all_clips = visualize_all_clips
+        self.rescale_niftii = rescale_niftii  
+        self.state_dict = {}   ## store the idx and occurence of method calling to see which call is pancreas mask 
+        # self.crop_size = output_size if crop_size is None else crop_size
 
-    # def randomize(self, img_size: Sequence[int]) -> None:
-    #     self._size = fall_back_tuple(self.output_size, img_size)
-    #     if self.random_size:
-    #         max_size = img_size if self.max_output_size is None else fall_back_tuple(self.max_output_size, img_size)
-    #         if any(i > j for i, j in zip(self._size, max_size)):
-    #             raise ValueError(f"min ROI size: {self._size} is larger than max ROI size: {max_size}.")
-    #         self._size = tuple(self.R.randint(low=self._size[i], high=max_size[i] + 1) for i in range(len(img_size)))
-    #     if self.random_center:
-    #         valid_size = get_valid_patch_size(img_size, self._size)
-    #         self._slices = get_random_patch(img_size, valid_size, self.R)
-
-    def __call__(self, img: torch.Tensor, randomize: bool = True, lazy: bool | None = None) -> torch.Tensor:  # type: ignore
+    def pad(self, img):
         """
-        Apply the transform to `img`, assuming `img` is channel-first and
-        slicing doesn't apply to the channel dim.
-
+        padding if img_size is smaller than the required unified size
         """
-        # start_time = time.time()
-        img_size = img.peek_pending_shape() if isinstance(img, MetaTensor) else img.shape[1:] ## in [B, H, W, S]
-
-        ## [ADD] added in image_dataset
-        # num_slices = self.output_size[-1]
-        if self.has_gt:
-            idx_info: dict = self.slice_dict[os.path.basename(img.meta["filename_or_obj"])]
-            if 'rnd' in idx_info.keys():
-                ## GET
-                rnd_begin = idx_info['rnd']
-                idx_info['rnd_load_time'] -= 1
-                if idx_info['rnd_load_time'] == 0:
-                    del idx_info['rnd']
-                    del idx_info['rnd_load_time']
-                crop_log = "GET"
-            else:
-                columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
-                rnd_begin = [0, 0, 0]
-                ## for x-y, crop a random size within original shape and required roi size
-                ## and then interpolate to the roi size
-                if self.crop_size[0]<img_size[0]:
-                    crop_size_tmp = np.random.randint(self.crop_size[0], img_size[0])
-                else:
-                    crop_size_tmp = self.crop_size[0]
-
-                for idx in range(3):
-                    crop_size_tmp = self.crop_size[idx] if idx==2 else crop_size_tmp
-                    idx_start, idx_end, interval = idx_info[columns[idx]]
-                    idx_center, idx_last = (idx_start+idx_end)//2, img_size[idx]
-
-                    idx_lack = crop_size_tmp - interval
-                    
-                    if idx_lack>0: ## we lack valid slices
-                        rnd_begin[idx] = max(0, idx_start-np.random.randint(0,idx_lack))
-                        if rnd_begin[idx]+crop_size_tmp>=idx_last:
-                            rnd_begin[idx]=idx_last-crop_size_tmp
-                    elif idx_lack<0: ## there are abundant frames
-                        rnd_begin[idx] = idx_start+np.random.randint(0,-idx_lack)
-                    else:
-                        rnd_begin[idx] = idx_start
-
-                ## SET
-                idx_info['rnd'] = rnd_begin
-                idx_info['rnd_load_time'] = self.num_masks
-                crop_log = "SET"
-                
-            if self.skip_cropping:
-                ## skip x and y cropping  
-                img = img[..., 
-                        rnd_begin[2]:rnd_begin[2]+self.crop_size[2]
-                        ] 
-            else:
-                img = img[..., 
-                        rnd_begin[0]:rnd_begin[0]+self.crop_size[0],
-                        rnd_begin[1]:rnd_begin[1]+self.crop_size[1],
-                        rnd_begin[2]:rnd_begin[2]+self.crop_size[2]
-                        ]
-            # print(img.shape)
-            ###### provably synchronized  
-            # print("----------")
-            # print(img_size)
-            # print(idx_info)
-            # print([(rnd_begin[0], rnd_begin[0]+self.crop_size[0]), (rnd_begin[1], rnd_begin[1]+self.crop_size[1]), (rnd_begin[2], rnd_begin[2]+self.crop_size[2])])
-            # print(img.shape)
-            # print(f"Cropping info: {crop_log}")
-            # print("----------")
-
-            # end_time = time.time()
-            # print(f"time in data trans: {end_time-start_time}") ## time cost is trivial
-
+        img_size = img.peek_pending_shape()
+        ## pad if needed
+        newh, neww = self.output_size[0], self.output_size[1]
+        orih, oriw = img_size[0], img_size[1]
+        if newh>orih:
+            h_left, h_right = (newh-orih)//2, (newh-orih)-(newh-orih)//2
         else:
-            rank_gpu = idist.get_local_rank()
-            num_gpus = torch.cuda.device_count()
-            idx_begin = (img_size[-1]//num_gpus)*rank_gpu
-            idx_begin = min(idx_begin, img_size[-1]-self.crop_size[-1])
-            img = img[..., idx_begin:(idx_begin+self.crop_size[-1])]
+            h_left, h_right = 0, 0
+        if neww>oriw:
+            w_left, w_right = (neww-oriw)//2, (neww-oriw)-(neww-oriw)//2
+        else:
+            w_left, w_right = 0, 0
+        h, w = newh, neww
 
-        img = F.interpolate(img[None], size=self.output_size, mode="trilinear", align_corners=False)[0]
-        # print(img.shape)
+        img = F.pad(img, (0,0,w_left,w_right,h_left,h_right), mode="replicate")
+
+        # ## crop (should only be available for testing since cropping should be handled with label)
+        # if can_random_crop:
+        #     idx_x = np.random.randint(0,max(1, img_size[0]-self.output_size[0]))
+        #     idx_y = np.random.randint(0,max(1, img_size[1]-self.output_size[1]))
+        #     img = img[..., 
+        #         idx_x:idx_x+self.output_size[0],
+        #         idx_y:idx_y+self.output_size[1],
+        #         :]
+
+        return img
+    
+    def do_random_rotate(self, img, key=""):
+        """
+        get rand_k
+        """
+        idx_info: dict = self.state_dict[self.image_name]
+        if key in idx_info.keys() and 'rotate' in idx_info[key].keys():
+            ## GET
+            rand_k = idx_info[key]['rotate']
+            is_rnd_setter = "GET"
+        else:
+            rand_k = np.random.randint(0,4)
+            ## SET
+            idx_info[key]['rotate'] = rand_k
+            is_rnd_setter = "SET"
+
+
+        if rand_k==0:
+            return img
+        
+        from monai.transforms.spatial.array import Rotate90
+        # rand_k = np.random.randint(0,4)
+        xform = Rotate90(rand_k, (0, 1), lazy=None)
+        out = xform(img)
+
+        return out
+
+    def do_random_flip(self, img, key="main"):
+        """
+        get spatial_axis
+        """
+        idx_info: dict = self.state_dict[self.image_name]
+        if key in idx_info.keys() and 'flip' in idx_info[key].keys():
+            ## GET
+            rand_k = idx_info[key]['flip']
+            is_rnd_setter = "GET"
+        else:
+            rand_f = np.random.rand()
+            if rand_f<0.25:
+                rand_k = (-3, -2)
+            elif rand_f<0.5:
+                rand_k = (-3,)
+            elif rand_f<0.75:
+                rand_k = (-2,)
+            else:
+                rand_k = ()
+            ## SET
+            idx_info[key]['flip'] = rand_k
+            is_rnd_setter = "SET"
+
+        if len(rand_k)==0:
+            return img
+        
+        from monai.transforms.spatial.array import Flip
+        flipper = Flip(spatial_axis=rand_k, lazy=None)
+        out = flipper(img, lazy=None)
+
+        return out
+
+    def get_negative_image(self, img: MetaTensor, img_list: list=[]):
+        img_size = img.peek_pending_shape() ## update
+        idx_info: dict = self.state_dict[self.image_name]
+        if "negative" not in idx_info.keys():
+            idx_info['negative'] = {}
+        """
+        first, get 3d cropping according to maximum non-pancreas area
+        """
+        if '3d_idx' in idx_info['negative'].keys():
+            ## GET
+            rnd_begin = idx_info['negative']['3d_idx']
+            is_rnd_setter = "GET"
+        else:
+            """
+            get two candidates as the slices before and after the tumor slices        
+            """
+            rnd_begin_main = idx_info['main']['3d_idx']
+            idx_tumor_start, idx_tumor_end = rnd_begin_main[-1], rnd_begin_main[-1]+self.output_size[-1]
+            interval1 = idx_tumor_start-0
+            interval2 = img_size[-1]-idx_tumor_end
+            valid_1, valid_2 = interval1>=self.output_size[-1], interval2>=self.output_size[-1]
+
+            rnd_begin = [np.random.randint(0,max(1,img_size[0]-self.output_size[0])), np.random.randint(0,max(1,img_size[1]-self.output_size[1]))]
+            idx_start_1 = np.random.randint(0,max(1,idx_tumor_start-self.output_size[-1]))
+
+            min_req_idx = img_size[-1]-self.output_size[-1]
+            idx_start_2 = np.random.randint(min(idx_tumor_end, min_req_idx),min(idx_tumor_end+self.output_size[-1],img_size[-1]-self.output_size[-1])+1)
+            
+            throw_coin = (interval1>interval2)#np.random.random()>0.5
+            apply_1 = valid_1 and ((not valid_2) or (throw_coin))
+            idx_start =  idx_start_1 if apply_1 else idx_start_2
+            rnd_begin = rnd_begin+[idx_start]
+
+            ## SET
+            idx_info['negative']['3d_idx'] = rnd_begin
+            is_rnd_setter = "SET"
+
+        img_neg = img[...,
+                        rnd_begin[0]:rnd_begin[0]+min(self.output_size[0],img_size[0]),
+                        rnd_begin[1]:rnd_begin[1]+min(self.output_size[1],img_size[1]),
+                        rnd_begin[2]:rnd_begin[2]+self.output_size[-1]
+                     ]
+
+        """
+        pad or crop at the end
+        """
+        img_neg = self.pad(img_neg) #, can_random_crop=True)
+
+        """
+        rotate
+        """
+        if self.rand_rotate:
+            if self.has_gt:
+                img_neg = self.do_random_rotate(img_neg, key="negative")
+
+        """
+        flip
+        """
+        if self.rand_flip:
+            if self.has_gt:
+                img_neg = self.do_random_flip(img_neg, key="negative")
+
+        img_list.append(img_neg)
+
+        if self.state_dict[self.image_name]["occurence"]==0 and self.with_slice_ids:     ## 0 stands for loading image, not mask
+            slice_id = torch.ones((1),device=img.device)*((rnd_begin[-1])/img_size[-1])
+            img_list.append(slice_id)
+
+        return img_list
+    
+
+    def get_roi_from_gt(self, img: MetaTensor):
+        ## HINT: img shape: [C, H, W, S]
+        # columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
+        if self.image_name in self.gt_tumor_roi_loc:
+            return
+
+        collapsed_mask = img[0]
+        threshold = 10
+        # Find the first and last indices in each dimension where the sum is >= threshold
+        h_sum = collapsed_mask.sum(dim=(1, 2))
+        w_sum = collapsed_mask.sum(dim=(0, 2))
+        s_sum = collapsed_mask.sum(dim=(0, 1))
+
+        h_indices = torch.nonzero(h_sum >= threshold).squeeze()
+        w_indices = torch.nonzero(w_sum >= threshold).squeeze()
+        s_indices = torch.nonzero(s_sum >= threshold).squeeze()
+
+        # Get the first and last indices for each dimension
+        h_min, h_max = h_indices[0].item(), h_indices[-1].item()
+        w_min, w_max = w_indices[0].item(), w_indices[-1].item()
+        s_min, s_max = s_indices[0].item(), s_indices[-1].item()
+
+        self.gt_tumor_roi_loc[self.image_name] = {}
+        self.gt_tumor_roi_loc[self.image_name]['Mask X location'] = (h_min, h_max, (h_min+h_max)//2, h_max-h_min)
+        self.gt_tumor_roi_loc[self.image_name]['Mask Y location'] = (w_min, w_max, (w_min+w_max)//2, w_max-w_min)
+        self.gt_tumor_roi_loc[self.image_name]['Mask Z location'] = (s_min, s_max, (s_min+s_max)//2, s_max-s_min)
+        logger.info(f"RANK {get_local_rank()} GT: {self.gt_tumor_roi_loc[self.image_name]}")
+
+
+    def crop_roi(self, img: MetaTensor):
+        img_size = img.peek_pending_shape() ## update
+        idx_info: dict = self.gt_tumor_roi_loc[self.image_name]
+        columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
+        rnd_begin = [0, 0, 0]
+        ## for x-y, crop a random size within original shape and required roi size
+        ## and then interpolate to the roi size
+
+        for idx in range(3):      
+            """
+            get bbx info from pancreas
+            """
+            idx_start, idx_end, idx_center, interval = idx_info[columns[idx]]
+            # interval = idx_end - idx_start
+            # idx_lack = min(self.output_size[idx], img_size[idx]) - interval
+            
+            """
+            maximally ensure that the roi is centered in the input
+            the np.random.randint part is a perturbation
+            """
+            # if idx_lack>0: ## we lack valid slices
+            #     rnd_begin[idx] = idx_start-idx_lack//2+np.random.randint(-idx_lack//4,idx_lack//4)
+            # elif idx_lack<0: ## there are abundant frames
+            #     rnd_begin[idx] = idx_start-idx_lack//2+np.random.randint(idx_lack//4,-idx_lack//4)
+            # else:
+            #     rnd_begin[idx] = idx_start
+            rnd_center = np.random.randint(idx_start, idx_end+1)
+            # if idx==2:
+            #     logger.info(f"RANK {get_local_rank()} idx_center: {idx_center}")
+            #     logger.info(f"RANK {get_local_rank()} img_size: {self.output_size}")
+            rnd_begin[idx] = rnd_center-self.output_size[idx]//2
+            # if idx==2:
+            #     logger.info(f"RANK {get_local_rank()} rnd_begin: {rnd_begin[idx]}")
+            #     logger.info(f"RANK {get_local_rank()} img_size[idx]-self.output_size[idx]: {img_size[idx]-self.output_size[idx]}")
+            rnd_begin[idx] = min(img_size[idx]-self.output_size[idx], rnd_begin[idx])
+            rnd_begin[idx] = max(0, rnd_begin[idx])
+
+        logger.info(f"RANK {get_local_rank()} Cropped: {rnd_begin}")
+        return rnd_begin
+    
+
+    def do_rescale_niftii(self, img: MetaTensor, new_scale = [0.7, 0.7, 1]): #, new_scale_min=[0.67, 0.67, 0.67], new_scale_max=[1., 1., 1.]):
+        """
+        get rand_k. default scale_factors=[0.75, 0.75, 1.]
+        """
+        img_size = img.peek_pending_shape() ## shape is actually [C, H, W, S]
+        idx_info: dict = self.state_dict[self.image_name]
+        # if 'rescale_niftii' in idx_info.keys():
+        #     ## GET
+        #     new_scale = idx_info['rescale_niftii']
+        #     is_rnd_setter = "GET"
+        # else:
+        #     new_scale = [1., 1., 1.]
+        #     new_scale[0] = new_scale_min[0]+(new_scale_max[0]-new_scale_min[0])*np.random.rand()
+        #     new_scale[1] = new_scale[0]
+        #     new_scale[2] = new_scale_min[2]+(new_scale_max[2]-new_scale_min[2])*np.random.rand()
+        #     ## SET
+        #     idx_info['rescale_niftii'] = new_scale
+        #     is_rnd_setter = "SET"
+        affine: torch.Tensor = img.meta.get('affine', None)
+        original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
+
+        if hasattr(args, "absolute_reshape") and args.absolute_reshape:
+            ## convert the whole sample into shape [C, args.spatial_size, args.spatial_size, args.Z_size]
+            h, w = img_size[0], img_size[1]
+            if h>448 and w>448:
+                img_size = [448, 448, img_size[-1]]
+                begin_h, begin_w = (h-448)//2, (w-448)//2
+                img = img[:, begin_h:begin_h+448, begin_w:begin_w+448, :]
+
+            ori_shape = img_size
+            new_shape = [args.spatial_size, args.spatial_size, args.Z_size]
+            new_scale = [o_scale*o_shape/n_shape for o_scale, o_shape, n_shape in zip(original_scale, ori_shape, new_shape)]
+            logger.info(f"RANK {get_local_rank()} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
+            img.data = F.interpolate(img.data[None], size=tuple(new_shape), mode='trilinear', align_corners=False)
+        
+        else:
+            scale_factor = [o/n for o, n in zip(original_scale, new_scale)]
+            img.data = F.interpolate(img.data[None], scale_factor=tuple(scale_factor), mode='trilinear', align_corners=False)
+            ori_shape = img_size
+            new_shape = img.data.shape[-3:]
+            logger.info(f"RANK {get_local_rank()} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
+
+        img.data = img.data[0]
+        ## update meta
+        affine[0,0] *= new_scale[0]/original_scale[0]
+        affine[1,1] *= new_scale[1]/original_scale[1]
+        affine[2,2] *= new_scale[2]/original_scale[2]
+        corrected_meta = img.meta.copy()
+        corrected_meta['affine'] = affine
+        img.meta = corrected_meta
 
         return img
 
-        # if randomize:
-        #     self.randomize(img_size)
-        # if self._size is None:
-        #     raise RuntimeError("self._size not specified.")
-        # lazy_ = self.lazy if lazy is None else lazy
-        # if self.random_center:
-        #     return super().__call__(img=img, slices=self._slices, lazy=lazy_)
-        # cropper = CenterSpatialCrop(self._size, lazy=lazy_)
-        # return super().__call__(img=img, slices=cropper.compute_slices(img_size), lazy=lazy_)
+
+    def get_main_image(self, img: MetaTensor, img_list: list = []):
+        ## [ADD] added in image_dataset
+        # num_slices = self.output_size[-1]
+        img_size = img.peek_pending_shape() ## shape is actually [C, H, W, S]
+        
+        idx_info, is_rnd_setter = self.state_dict[self.image_name], None
+        if "main" not in idx_info.keys():
+            idx_info['main'] = {}
+
+        if not (hasattr(args, "absolute_reshape") and args.absolute_reshape):
+            """
+            first, get 3d cropping location 1) according to ROI if training or validation 2) else do not crop
+            """
+            if "3d_idx" in idx_info['main'].keys():
+                ## GET
+                rnd_begin = idx_info['main']['3d_idx']
+                is_rnd_setter = "GET"
+            else:
+                if self.has_gt:
+                    rnd_begin = self.crop_roi(img)
+                else:
+                    rnd_begin = [
+                                    np.random.randint(0,max(1,img_size[0]-self.output_size[0])), 
+                                    np.random.randint(0,max(1,img_size[1]-self.output_size[1])),
+                                    -1
+                                ]
+                
+                    rank_gpu = get_local_rank()
+                    num_gpus = torch.cuda.device_count()
+                    ## print slices according to gpu rank
+                    rnd_begin[-1] = (img_size[-1]//num_gpus)*rank_gpu
+                    rnd_begin[-1] = min(rnd_begin[-1], img_size[-1]-self.output_size[-1])
+
+                ## SET
+                idx_info['main']['3d_idx'] = rnd_begin
+                is_rnd_setter = "SET"
+                
+            if not self.visualize_all_clips:
+                img_main = img[..., 
+                                rnd_begin[0]:rnd_begin[0]+self.output_size[0],
+                                rnd_begin[1]:rnd_begin[1]+self.output_size[1],
+                                rnd_begin[2]:rnd_begin[2]+self.output_size[2]
+                                ]
+
+                ###### provably synchronized  
+                # print("----------")
+                # print(img_size)
+                # print(idx_info)
+                # print([(rnd_begin[0], rnd_begin[0]+self.output_size[0]), (rnd_begin[1], rnd_begin[1]+self.output_size[1]), (rnd_begin[2], rnd_begin[2]+self.output_size[2])])
+                # print(img.shape)
+                # print(f"Cropping info: {is_rnd_setter}")
+                # print("----------")
+
+            else:
+                ### NO LONGER everything unchanges. still crop for visualization (GPU mem concern)
+                # img_main = img
+                img_main = img[..., 
+                                :, #rnd_begin[0]:rnd_begin[0]+self.output_size[0],
+                                :, #rnd_begin[1]:rnd_begin[1]+self.output_size[1],
+                                :
+                            ]
+        else:
+            """
+            skip cropping since the whole image is reshaped to the input size by absolute_reshape=True
+            """
+            img_main = img
+
+
+        """
+        pad or crop at the end
+        """
+        img_main = self.pad(img_main) #, can_random_crop=(not self.visualize_all_clips) and (is_rnd_setter==None))
+
+        """
+        rotate
+        """
+        if self.rand_rotate:
+            if self.has_gt:
+                img_main = self.do_random_rotate(img_main, key="main")
+
+        """
+        flip
+        """
+        if self.rand_flip:
+            if self.has_gt:
+                img_main = self.do_random_flip(img_main, key="main")
+
+        img_list.append(img_main)
+
+        if self.state_dict[self.image_name]["occurence"]==0 and self.with_slice_ids:         ## 0 stands for loading image, not mask
+            slice_id = torch.ones((1),device=img.device)*(rnd_begin[-1]/img_size[-1])
+            img_list.append(slice_id)
+
+        return img_list, idx_info, is_rnd_setter
+
+
+    def __call__(self, img: MetaTensor, randomize: bool = True, lazy: bool | None = None) -> MetaTensor:  # type: ignore
+        """
+        Apply the transform to `img`, assuming `img` is channel-first and
+        slicing doesn't apply to the channel dim.
+        """
+        self.image_name = os.path.basename(img.meta["filename_or_obj"])
+        if self.image_name not in self.state_dict.keys():
+            self.state_dict[self.image_name] = {"occurence": 0}
+
+        img_list = []
+        
+        """
+        rescale nifti and store the roi of tumor mask
+        """
+        if self.rescale_niftii:
+            img = self.do_rescale_niftii(img=img)
+            if not (hasattr(args, "absolute_reshape") and args.absolute_reshape):
+                self.get_roi_from_gt(img=img)
+
+        """
+        main entry for retrieving image (or mask)
+        """
+        img_list, idx_info, is_rnd_setter = self.get_main_image(img=img, img_list=img_list)
+
+        # img = F.interpolate(img[None], size=self.output_size, mode="trilinear", align_corners=False)[0]
+        # print(f"{img.shape} {self.output_size} {img_size} {rnd_begin} {is_rnd_setter}")
+
+        """
+        to get negative image. only during loading image. labels skip this step.
+        is_rnd_setter=="SET" is only true when loading the main image (not labels)
+        """
+        if self.get_negative>0:
+            img_list = self.get_negative_image(img=img, img_list=img_list)
+        
+        # print(f"length of img_list: {len(img_list)} when is_rnd_setter is {is_rnd_setter}")
+        self.state_dict[self.image_name]["occurence"] += 1
+        return img_list
+    
+
+    def clear_status(self,):
+        self.state_dict = {}

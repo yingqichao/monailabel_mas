@@ -61,7 +61,7 @@ class DCE(CumulativeIterationMetric):
         self.get_not_nans = get_not_nans
         self.ignore_empty = ignore_empty
 
-    def _compute_tensor(self, y_pred: torch.Tensor, y: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+    def _compute_tensor(self, y_pred: torch.Tensor, y: torch.Tensor, get_intersect: bool=False) -> torch.Tensor:  # type: ignore[override]
         """
         Args:
             y_pred: input data to compute, typical segmentation model output.
@@ -78,7 +78,7 @@ class DCE(CumulativeIterationMetric):
             raise ValueError(f"y_pred should have at least 3 dimensions (batch, channel, spatial), got {dims}.")
         # compute IoU (BxC) for each channel for each batch
         return compute_iou(
-            y_pred=y_pred, y=y, include_background=self.include_background, ignore_empty=self.ignore_empty
+            y_pred=y_pred, y=y, include_background=self.include_background, ignore_empty=self.ignore_empty, get_intersect=get_intersect
         )
 
     def aggregate(
@@ -103,7 +103,7 @@ class DCE(CumulativeIterationMetric):
 
 
 def compute_iou(
-    y_pred: torch.Tensor, y: torch.Tensor, include_background: bool = True, ignore_empty: bool = True
+    y_pred: torch.Tensor, y: torch.Tensor, include_background: bool = True, ignore_empty: bool = True, get_intersect: bool = False
 ) -> torch.Tensor:
     """Computes Intersection over Union (IoU) score metric from a batch of predictions.
 
@@ -126,7 +126,6 @@ def compute_iou(
         ValueError: when `y_pred` and `y` have different shapes.
 
     """
-
     if not include_background:
         y_pred, y = ignore_background(y_pred=y_pred, y=y)
 
@@ -143,10 +142,15 @@ def compute_iou(
     union = y_o + y_pred_o #- intersection
 
     # dice = (2. * intersection + smooth) / (preds.sum() + targets.sum() + smooth)
-
     if ignore_empty:
-        return torch.where(y_o > 0, 2* (intersection) / union, torch.tensor(float("nan"), device=y_o.device))
-    return torch.where(union > 0, 2* (intersection) / union, torch.tensor(1.0, device=y_o.device))
+        _iou =  torch.where(y_o > 0, 2* (intersection) / union, torch.tensor(float("nan"), device=y_o.device))
+    else:
+        _iou = torch.where((y_o<1e-12)&(y_pred_o<1e-12), torch.tensor(1.0, device=y_o.device), 2* (intersection) / (union+1e-12))
+    
+    if get_intersect:
+        return _iou, intersection/(y_o+1e-12)
+    else:
+        return _iou
 
 
 # def dice_score(preds, targets, threshold=0.8, smooth=1e-6):

@@ -121,15 +121,7 @@ class ImageDataset(Dataset, Randomizable):
 
 
         # apply the transforms
-        if self.transform is not None:
-            if isinstance(self.transform, Randomizable):
-                self.transform.set_random_state(seed=self._seed)
-
-            if self.transform_with_metadata:
-                img, meta_data = apply_transform(self.transform, (img, meta_data), map_items=False, unpack_items=True)
-            else:
-                img = apply_transform(self.transform, img, map_items=False)
-
+        ## modified as first mask then image, because roi is no longer loaded from csv but calculated on the fly.
         if self.seg_files is not None and self.seg_transform is not None:
             if isinstance(self.seg_transform, Randomizable):
                 self.seg_transform.set_random_state(seed=self._seed)
@@ -146,6 +138,15 @@ class ImageDataset(Dataset, Randomizable):
                 seg_list, seg_meta_data_list = seg_trans_list, seg_meta_trans_list
             else:
                 seg_list = [apply_transform(self.seg_transform, seg, map_items=False) for seg in seg_list]
+        
+        if self.transform is not None:
+            if isinstance(self.transform, Randomizable):
+                self.transform.set_random_state(seed=self._seed)
+
+            if self.transform_with_metadata:
+                img, meta_data = apply_transform(self.transform, (img, meta_data), map_items=False, unpack_items=True)
+            else:
+                img = apply_transform(self.transform, img, map_items=False)
 
         if self.labels is not None:
             label = self.labels[index]
@@ -153,10 +154,20 @@ class ImageDataset(Dataset, Randomizable):
                 label = apply_transform(self.label_transform, label, map_items=False)  # type: ignore
 
         # construct outputs
-        data = [img]
+        data = []
+        info = ""
+        if isinstance(img, list):
+            info += f"image len: {len(img)}        "
+            for item in img:
+                data.append(item)
+        else:
+            data.append(img)
         if seg_list is not None:
             for seg in seg_list:
-                data.append(seg)
+                if isinstance(seg, list):
+                    info += f"seg len: {len(seg)}        "
+                    for item in seg:
+                        data.append(item)
         if label is not None:
             data.append(label)
         if not self.image_only and meta_data is not None:
@@ -167,4 +178,5 @@ class ImageDataset(Dataset, Randomizable):
         if len(data) == 1:
             return data[0]
         # use tuple instead of list as the default collate_fn callback of MONAI DataLoader flattens nested lists
+        # print(f"[ImageDataset Debug] {info}")
         return tuple(data)

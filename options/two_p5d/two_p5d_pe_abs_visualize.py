@@ -1,0 +1,80 @@
+
+class Args:
+    """
+    general
+    """
+    mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
+    pretrain: list = [
+        "best_2p5d_pe_default_2p5d_pe_abs_256_96_forcesave_49.pth"
+    ] #"best_2d_default_ds_gpu2_no_panc_pred_256_96_forcesave_39.pth"                           ## checkpoint name
+    model: str = "default"                       ## signature for model arch
+    signature: str = "2p5d_pe_abs_256_96"                  ## signature for experiment
+    dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
+    strict_load: bool = True
+    """
+    workflow related
+    """
+    visualize_negative: bool = False             ## also plot results on negative slices in pngs
+    eval: bool = True                           ## visualize preds on all slices, skip training
+    skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
+    no_eval: bool = False
+
+    """
+    task related
+    """
+    min_tumor_size_required: int = 20
+    hyperparam_negative: float = 0.2
+    
+    """
+    model arch related
+    """
+    detach_neg: bool = False                      ## detach modules for aux tasks from backbone
+    normalized: bool = False                      ## use normalized CT images
+    pancreas: bool = True                        ## include pancreas mask in data loading (DEFAULT)
+    metadata: bool = False                        ## load and predict metadata (diagnosis provided by hospital)
+    Z_kernel_size: int = 5
+    """
+    data loader setting
+    """
+    get_negative_sample: int = 0
+    with_slice_ids: bool = False
+    absolute_reshape: bool = True
+    """
+    model training setting (e.g., input shape, etc.)
+    """
+    train_rate: float = 0.9                      ## train-val split (DEFAULT 9-1) 
+    spatial_size: int = 256
+    Z_size: int = 128
+    batch_size: int = 1
+    num_epoch: int = 1000
+
+    """
+    model validation setting (e.g., input shape, etc.)
+    """      
+
+    val_interval:int = 5
+    val_epoch_thresh: int = -1
+    val_spatial_size: int = 256
+    """
+    model testing setting (e.g., input shape, etc.)
+    """   
+
+    test_metric_thresh: float = 0.5
+
+    """
+    writer related
+    """
+    debug_logger: bool = False                   ## using logger file for debugiing (should only enable in debug)
+    disable_tb: bool = True                      ## disable tensorboard (in construction)
+    """
+    deepspeed related ()
+    """
+    enable_deepspeed: bool = True                ## enable deepspeed (DEFAULT)
+    checkpoint_json: str = "checkpoint.json"     ## checkpoint info for inference engine
+    enable_bf16: bool = False                    ## enable bfloat16 (DEFAULT False, has performance issue!)
+    # local_rank: int = -1                         ## placeholder of rank required by deepspeed
+    """
+    misc. (relatively stable)
+    """
+    img_ext: str = "png"                         ## image format extention for logging images
+    

@@ -55,19 +55,17 @@ class WrapReshape(nn.Module):
         else:
             return self.layer[0](x)
 
-
-
-class Wrap2p5D(nn.Module):
-    def __init__(self, layer, in_channels=None, out_channels=None, stride=None, data_collection: list=None, batch_size=None, num_res_units=3):
-        super(Wrap2p5D, self).__init__()
+class WrapLightweight3D(nn.Module):
+    def __init__(self, layer, in_channels=None, out_channels=None, stride=None, data_collection: list=None, batch_size=None, num_res_units=1):
+        super(WrapLightweight3D, self).__init__()
         self.data_collection = data_collection  # Store a reference to the main model
         self.layer = layer
         self.batch_size = batch_size
         self.conv1d = nn.Sequential(
                         *[ResidualUnit(
-                            1,
-                            out_channels, # if idx==0 else 2*out_channels,
-                            out_channels, # if idx!=num_res_units-1 else out_channels,
+                            spatial_dims=3,
+                            in_channels=out_channels, # if idx==0 else 2*out_channels,
+                            out_channels=out_channels, # if idx!=num_res_units-1 else out_channels,
                             strides=1,
                             kernel_size=5,
                             subunits=1,
@@ -81,18 +79,66 @@ class Wrap2p5D(nn.Module):
                     )
 
     def forward(self, x):
-        ## convert 3d to 2d
-        # b, c, h, w, d = x.shape
-        # x = x.permute(0, 4, 1, 2, 3).reshape(b * d, c, h, w)
-        # import pdb;pdb.set_trace()
+        
         x = self.layer(x)
         b1, c1, h1, w1  = x.shape
         b, d = self.batch_size, b1//self.batch_size
-        x = x.reshape(b, d, c1, h1, w1).permute(0, 3, 4, 2, 1)  # to (b, h, w, c, d)
-        ## convert 3d to 1d
+        ## convert 2d to 3d
+        x = x.reshape(b, d, c1, h1, w1).permute(0, 2, 3, 4, 1)  # from (b, d, c, h, w) to (b, c, h, w, d)
+        ## enable residual learning
+        x = self.conv1d(x)
+        ## convert 3d to 2d 
+        x = x.permute(0, 4, 1, 2, 3)  # from (b, c, h, w, d) to (b, d, c, h, w)
+        x = x.reshape(b1, c1, h1, w1)
+        if self.data_collection is not None:
+            self.data_collection.append(x)
+
+        return x
+
+class Wrap2p5D(nn.Module):
+    def __init__(self, layer, in_channels=None, out_channels=None, stride=None, data_collection: list=None, batch_size=None, num_res_units=2, pe=True):
+        super(Wrap2p5D, self).__init__()
+        self.data_collection = data_collection  # Store a reference to the main model
+        self.layer = layer
+        self.pe = pe
+        self.batch_size = batch_size
+        self.conv1d = nn.Sequential(
+                        *[ResidualUnit(
+                            spatial_dims=1,
+                            in_channels=out_channels, # if idx==0 else 2*out_channels,
+                            out_channels=out_channels, # if idx!=num_res_units-1 else out_channels,
+                            strides=1,
+                            kernel_size=5,
+                            subunits=1,
+                            act=Act.PRELU,
+                            norm=Norm.INSTANCE,
+                            dropout=0.0,
+                            bias=True,
+                            adn_ordering="NDA",
+                        )
+                        for idx in range(num_res_units)]
+                    )
+        if self.pe:
+            self.slicewise_encoding = nn.Parameter(torch.randn(1, 1, 1, 1, self.batch_size))
+
+    def forward(self, x):
+        
+        x = self.layer(x)
+        b1, c1, h1, w1  = x.shape
+        b, d = self.batch_size, b1//self.batch_size
+        ## convert 2d to 3d
+        x = x.reshape(b, d, c1, h1, w1)
+        ## add positional encoding for slices
+        if self.pe:
+            x = x.permute(0, 2, 3, 4, 1)  # to (b, c, h, w, d)
+            x = x + self.slicewise_encoding
+            x = x.permute(0, 2, 3, 1, 4)  # to (b, h, w, c, d)
+        else:
+            x = x.permute(0, 3, 4, 2, 1)  # to (b, h, w, c, d)
+        ## convert 3d to 1d for 1d conv in slice dimension (batch dimension does not affect)
         x = x.reshape(b*h1*w1, c1, d)
         x = self.conv1d(x)
-        # x = x.reshape(b, h1, w1, c1, d).permute(0, 3, 1, 2, 4)
+        ## convert 1d to 2d 
         x = x.reshape(b, h1, w1, c1, d).permute(0, 4, 3, 1, 2)
         x = x.reshape(b1, c1, h1, w1)
         if self.data_collection is not None:

@@ -29,6 +29,7 @@ from modified_monai.nets.util import (
 )
 
 from modified_monai.nets.convolutions import Convolution
+from monai.networks.nets import diffusion_model_unet, spade_diffusion_model_unet, basic_unetplusplus
 
 __all__ = ["UNet", "Unet"]
 
@@ -114,6 +115,7 @@ class UNet(nn.Module):
     def __init__(
         self,
         spatial_dims: int,
+        input_dims: int,
         in_channels: int,
         out_channels: int,
         channels: Sequence[int] = (16, 32, 64, 128, 256, 512),
@@ -134,8 +136,10 @@ class UNet(nn.Module):
         batch_size=None,
         detach_sub_task=False,
         metadata_classification: list = [],
-        predict_targets: set = {'main'}
-
+        predict_targets: set = {'main'},
+        lowres_prediction: bool = False,
+        fuse_all: bool = False,
+        pe: bool = False
     ) -> None:
         super().__init__()
         self.output_encoder = []
@@ -147,6 +151,8 @@ class UNet(nn.Module):
         self.batch_size = batch_size
         self.detach_sub_task = detach_sub_task
         self.predict_targets = predict_targets
+        self.lowres_prediction = lowres_prediction
+        self.pe = pe
 
         if len(channels) < 2:
             raise ValueError("the length of `channels` should be no less than 2.")
@@ -161,6 +167,7 @@ class UNet(nn.Module):
             raise ValueError("the length of `up_kernel_size` should equal to `dimensions`.")
 
         self.dimensions = spatial_dims
+        self.input_dims = input_dims
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.channels = channels
@@ -173,6 +180,7 @@ class UNet(nn.Module):
         self.dropout = dropout
         self.bias = bias
         self.adn_ordering = adn_ordering
+        self.fuse_all = fuse_all
 
         def _create_block(
             inc: int, outc: int, channels: Sequence[int], strides: Sequence[int], is_top: bool
@@ -226,10 +234,11 @@ class UNet(nn.Module):
         final layer: independent according to tasks
         """
         self.prediction_layer = self._get_final_layer(self.channels[0], out_channels, 1, True, data_collection=None)
-        self.lowres_prediction_layer = nn.ModuleList(
-            [self._get_final_layer(self.channels[idx], out_channels, 1, True, data_collection=None) 
-              for idx in range(3, -1, -1)]
-        )
+        if self.lowres_prediction:
+            self.lowres_prediction_layer = nn.ModuleList(
+                [self._get_final_layer(self.channels[idx], out_channels, 1, True, data_collection=None) 
+                for idx in range(3, -1, -1)]
+            )
 
         """
         binary classification for pos/neg in the below
@@ -282,7 +291,7 @@ class UNet(nn.Module):
                                 nn.Linear(self.class_channels*(2**4), self.class_channels),
                                 nn.SiLU(),
                                 nn.Linear(self.class_channels, self.classification[idx]),
-                                nn.Sigmoid()
+                                # nn.Sigmoid()
                             )
                         )
         """
@@ -338,7 +347,7 @@ class UNet(nn.Module):
                     nn.Linear(self.meta_class_channels*(2**4), self.meta_class_channels),
                     nn.SiLU(),
                     nn.Linear(self.meta_class_channels, 1),
-                    nn.Sigmoid()
+                    # nn.Sigmoid()
                 ) for name in metadata_classification
             })
 
@@ -352,7 +361,39 @@ class UNet(nn.Module):
                     nn.SiLU(),
                     nn.Linear(self.meta_class_channels, 1),
                 )
-        
+        """
+        for fuse layer
+        """
+        self.lowres_refine_layer = nn.ModuleList([
+            Convolution(
+                    self.dimensions,
+                    self.channels[0]*(2**idx_ref),
+                    self.channels[0],
+                    strides=1, #strides,
+                    kernel_size=1,
+                    act=self.act,
+                    norm=self.norm,
+                    dropout=self.dropout,
+                    bias=self.bias,
+                    adn_ordering=self.adn_ordering,
+                ) for idx_ref in range(2,-1,-1)])
+        self.fuse_layer = Convolution(
+                        self.dimensions,
+                        self.channels[0]+self.channels[0]+self.channels[0]+self.channels[0],
+                        self.channels[0],
+                        strides=1, #strides,
+                        kernel_size=1,
+                        act=self.act,
+                        norm=self.norm,
+                        dropout=self.dropout,
+                        bias=self.bias,
+                        adn_ordering=self.adn_ordering,
+                    )
+        """
+        positional encoding for slice information as supplement to 2d
+        """
+        if self.pe:
+            self.slicewise_encoding = nn.Parameter(torch.randn(1, 1, 1, 1, self.batch_size))
         """
         print model for investigation
         """
@@ -572,32 +613,61 @@ class UNet(nn.Module):
         
         return rus
     
-    def convert_to_2d(self, x_masks):
-        if self.dimensions>2:
-            # for key, item in x_masks.items():
-            b1, c1, h1, w1, d1  = x_masks.shape
-            x_masks = x_masks.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
+    def convert_shape(self, x_masks):
+        if self.input_dims==3 and self.dimensions==2:
+            bs, c, h, w = x_masks.shape
+            b, s = self.batch_size, bs//self.batch_size
+            x_masks = x_masks.reshape(b, s, c, h, w).permute(0, 2, 3, 4, 1)
+        # elif self.input_dims==2 and self.dimensions==3:
+        #     b1, c1, h1, w1, d1  = x_masks.shape
+        #     x_masks = x_masks.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
         return x_masks
 
-    def forward(self, x: torch.Tensor, test=False) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, test=False, predict_targets: set=None) -> torch.Tensor:
+        """
+        permute 5d (b, c, h, w, s) into 4d (b*s, c, h, w) is done in model
+        """
+        b1, c1, h1, w1, d1  = x.shape
+        if self.pe:
+            x = x + self.slicewise_encoding
+
+        if self.dimensions<3:
+            x = x.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
+
+        if predict_targets is None:
+            predict_targets = self.predict_targets
+
         self.output_encoder.clear()
         self.output_decoder.clear()
         x = self.model(x)
         aux_output = {}
         """
-        output_decoder: 512*12*12, {{128*24*24, 64*48*48, 32*96*96, 16*192*192}}, 16*384*384
+        lowres shape -> output_decoder: 512*12*12, {{128*24*24, 64*48*48, 32*96*96, 16*192*192}}, 16*384*384
         """
-        lowres_input = self.output_decoder[1:-1]
-        lowres_predictions = []
-        for idx in range(len(lowres_input)): 
-            prediction_layer = self.lowres_prediction_layer[idx]
-            x_masks: dict = {
-                name: self.convert_to_2d(prediction_layer[name](lowres_input[idx]))
-                for name in self.predict_targets
-            }
-            lowres_predictions.append(x_masks)
-       
-        aux_output["lowres_predictions"] = lowres_predictions
+        if self.fuse_all:
+            ## ref: https://blog.csdn.net/yumaomi/article/details/125376320
+            assert not self.lowres_prediction, "cannot use fuse_all and lowres_prediction the same time!"
+            lowres_input = self.output_decoder[2:-1]
+            fuse_features = [x]
+            for idx in range(len(lowres_input)): 
+                feat_up = self.lowres_refine_layer[idx](lowres_input[idx])
+                feat_up = F.interpolate(feat_up, x.shape[-2:], mode="bilinear", align_corners=False)
+                fuse_features.append(feat_up)
+            # import pdb;pdb.set_trace()
+            x = self.fuse_layer(torch.cat(fuse_features, dim=1))
+
+        elif self.lowres_prediction:
+            lowres_input = self.output_decoder[1:-1]
+            lowres_predictions = []
+            for idx in range(len(lowres_input)): 
+                prediction_layer = self.lowres_prediction_layer[idx]
+                x_masks: dict = {
+                    name: self.convert_shape(prediction_layer[name](lowres_input[idx]))
+                    for name in predict_targets
+                }
+                lowres_predictions.append(x_masks)
+        
+            aux_output["lowres_predictions"] = lowres_predictions
 
         # import pdb;pdb.set_trace()
 
@@ -606,8 +676,8 @@ class UNet(nn.Module):
         """
         # import pdb;pdb.set_trace()
         x_masks: dict = {
-            name: self.convert_to_2d(self.prediction_layer[name](x))
-            for name in self.predict_targets
+            name: self.convert_shape(self.prediction_layer[name](x))
+            for name in predict_targets
         }
 
         # if self.classification is None or len(self.classification)==0:
@@ -619,7 +689,7 @@ class UNet(nn.Module):
             classification = []
             for idx in range(len(self.classification)):
                 subtask_input = self.output_decoder[-1]
-                subtask_input = subtask_input.detach() if self.detach_sub_task else subtask_input
+                subtask_input = subtask_input #.detach() if self.detach_sub_task else subtask_input
                 classification.append(self.aux_pos_neg_class_mlp[idx](subtask_input))
             # return x, classification
             aux_output["pos_neg"] = classification
