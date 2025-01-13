@@ -603,6 +603,11 @@ class BasicInferTask(InferTask):
         :return: tuple of output_file and result_json
         """
         logger.info("Writing Result...")
+        # log writer entry
+        logger.info(f"[lib.infers.BasicInfer] writer entry: extension: {extension} dtype: {dtype}")
+        logger.info(f"[lib.infers.BasicInfer] writer entry: self.labels: {self.labels}, self.type: {self.type}")
+        logger.info(f"[lib.infers.BasicInfer] writer entry: output_label_key: {self.output_label_key}, output_json_key: {self.output_json_key}")
+        
         if extension is not None:
             data["result_extension"] = extension
         if dtype is not None:
@@ -624,6 +629,9 @@ class BasicInferTask(InferTask):
             return dw(data)
 
         writer = Writer(label=self.output_label_key, json=self.output_json_key)
+        # logger.setLevel(data.get("logging", "INFO").upper())
+        # set logging level to data
+        # data["logging"] = "INFO"
         return writer(data)
 
     def clear(self):

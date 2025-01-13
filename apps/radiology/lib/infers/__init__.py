@@ -18,3 +18,4 @@ from .segmentation_spleen import SegmentationSpleen
 from .segmentation_pNET import SegmentationPNET
 from .segmentation_vertebra import SegmentationVertebra
 from .sw_fastedit import SWFastEdit
+from .segmentation_nnunet import SegmentationNNUnet

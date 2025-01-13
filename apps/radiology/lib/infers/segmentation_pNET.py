@@ -260,6 +260,11 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
             dump_data(req, logger.level)
             data = req
 
+
+        logger.info("\n\n------------------------------------------ data1 print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data key&value: {data}")
+        logger.info("\n------------------------------------------ end of data1 ------------------------------------\n\n")
         """
         run totalsegmentor in the background
         """
@@ -289,6 +294,11 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         if callback_run_pre_transforms:
             data = callback_run_pre_transforms(data)
         latency_pre = time.time() - start
+        
+        logger.info("\n\n------------------------------------------ data2 print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data key&value: {data}")
+        logger.info("\n------------------------------------------ end of data2 ------------------------------------\n\n")
 
         start = time.time()
         print("------------------------------------------ running inference ------------------------------------")
@@ -303,6 +313,11 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         if callback_run_inferer:
             data = callback_run_inferer(data)
         latency_inferer = time.time() - start
+        
+        logger.info("\n\n------------------------------------------ data3 print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data key&value: {data}")
+        logger.info("\n------------------------------------------ end of data3 ------------------------------------\n\n")
 
         start = time.time()
         # data = self.run_invert_transforms(data, pre_transforms, self.inverse_transforms(data))
@@ -313,13 +328,30 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         start = time.time()
         print("------------------------------------------ running post transform ------------------------------------")
         data = self.run_post_transforms(data, self.post_transforms(data))
+        
+        logger.info("\n\n------------------------------------------ data*** print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data key&value: {data}")
+        logger.info("\n------------------------------------------ end of data*** ------------------------------------\n\n")
+        
         if callback_run_post_transforms:
             data = callback_run_post_transforms(data)
         
         """
         consumes the outputs
         """
+        seg_img = thread.join()
+        # pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=data['pred'].device)
+        # zero with shape of data['pred']
+        pancreas_from_totalseg = torch.zeros_like(data['pred'].data[0])
+        
         latency_post = time.time() - start
+        
+        logger.info("\n\n------------------------------------------ data4 print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data key&value: {data}")
+        logger.info("\n------------------------------------------ end of data4 ------------------------------------\n\n")
+        
         raw_pred_pnet = data['pred'].data[0]
         raw_pred_pancreas = data['pred'].data[1]
 
@@ -351,7 +383,9 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         mask_sum_pancreas = pred_pancreas.sum(dim=(0, 1))
         condition = (mask_sum_pancreas > 0).unsqueeze(0).unsqueeze(0).expand(orih, oriw, oris)
         pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
-        pred_fp_pnet_slicewise = torch.where((~condition)&(condition_pnet_slicewise), raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
+        # pred_fp_pnet_slicewise = torch.where((~condition)&(condition_pnet_slicewise), raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
+        # make pred_fp_pnet_slicewise with shape of data['pred']
+        pred_fp_pnet_slicewise = torch.zeros_like(data['pred'].data[0])
         """
         postprocess: 2. main should be within pancreas, and hide pncreas if overlapped with main
         """
@@ -388,7 +422,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
             return None, dict(data)
 
         start = time.time()
-        print(data.keys())
+       
         print(f"[lib.infers.SegmentationPNET] shape of data: {data['pred'].shape} {type(data['pred'])}")
         result_file_name, result_json = self.writer(data)
         print(f"[lib.infers.SegmentationPNET] result_file_name: {result_file_name}")
@@ -396,6 +430,14 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         if callback_writer:
             data = callback_writer(data)
         latency_write = time.time() - start
+        
+        # change print into logger
+        logger.info("\n\n------------------------------------------ data print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data['pred'] shape: {data['pred'].shape}")
+        logger.info(f"data['pred'].data shape: {data['pred'].data.shape}")
+        logger.info(f"data key&value: {data}")
+        logger.info("\n------------------------------------------ end of data ------------------------------------\n\n")
 
         latency_total = time.time() - begin
         logger.info(

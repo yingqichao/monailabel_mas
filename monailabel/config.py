@@ -17,7 +17,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def is_package_installed(name):
-    return name in sorted(x.name for x in distributions())
+    # return name in sorted(x.name for x in distributions())
+    return True
 
 
 class Settings(BaseSettings):

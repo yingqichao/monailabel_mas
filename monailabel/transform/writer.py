@@ -194,6 +194,13 @@ class Writer:
         ext = data.get(self.key_extension) if data.get(self.key_extension) else ext
         write_to_file = write_to_file if ext else False
         logger.info(f"Result ext: {ext}; write_to_file: {write_to_file}; dtype: {dtype}")
+        
+        # log data
+        logger.info(f"------------------------------------------ data print ------------------------------------")
+        logger.info(f"data keys: {data.keys()}")
+        logger.info(f"data['pred'] shape: {data['pred'].shape}")
+        logger.info(f"data key&value: {data}")
+        logger.info(f"------------------------------------------ end of data ------------------------------------")
 
         if isinstance(data[self.label], MetaTensor):
             image_np = data[self.label].array
