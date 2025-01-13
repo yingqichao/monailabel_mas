@@ -221,7 +221,7 @@ class seg_pancreas_2p5d_dual(seg_pancreas_base):
         print(f"[seg_pancreas_2p5d_dual INIT] meta_key_words {self.meta_key_words}")
         # 添加检查，如果设置了skip_data_prep标志，就跳过数据准备
         if not hasattr(self.args, 'skip_data_prep') or not self.args.skip_data_prep:
-            self.prepare_everything()
+            self.prepare_training_materials()
 
             ## TODO discover training with deepspeed
             # self.ds_config = {

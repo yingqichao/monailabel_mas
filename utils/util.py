@@ -18,9 +18,12 @@ try:
 except ImportError:
     from yaml import Loader, Dumper
 
-
+import ignite.distributed as idist
 def get_local_rank():
-    return int(os.environ["LOCAL_RANK"])
+    try:
+        return int(os.environ["LOCAL_RANK"])
+    except Exception as e:
+        return idist.get_local_rank()
 
 def OrderedYaml():
     '''yaml orderedDict support'''

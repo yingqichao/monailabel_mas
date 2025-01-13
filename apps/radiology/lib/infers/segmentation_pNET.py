@@ -53,7 +53,18 @@ from monailabel.tasks.infer.basic_infer import CallBackTypes
 import torch.nn.functional as F
 import numpy as np
 from monai.data import MetaTensor
-logger = logging.getLogger(__name__)
+# logger = logging.getLogger(__name__)
+import seg_pancreas_argparse
+logger = seg_pancreas_argparse.logger
+logger_debug = seg_pancreas_argparse.logger_debug
+device = seg_pancreas_argparse.device
+try:
+    args: Args = seg_pancreas_argparse.args
+    initial_args = seg_pancreas_argparse.initial_args
+except Exception as e:
+    from options.three_d.three_d_256 import Args
+    args = Args()
+    initial_args = None
 
 from monai.transforms import (
     Activations,
@@ -163,7 +174,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
 
 
     def inferer(self, data=None, thread=None) -> Inferer:
-        pred = seg_pancreas_2p5d_pe.inferer(self, data=data, thread=thread)
+        pred = seg_pancreas_2p5d_pe.inferer(self, data=data)
         return pred
     
 
@@ -268,9 +279,10 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         """
         run totalsegmentor in the background
         """
-        self.thread = ReturnValueThread(target=self.run_totalsegmentator, args=(req.get("image"),))
-        self.thread.start()
-        print(f"[lib.infers.SegmentationPNET] running totalsegmentator in the bg. path: {req.get('image')}")
+        self.thread = None
+        # self.thread = ReturnValueThread(target=self.run_totalsegmentator, args=(req.get("image"),))
+        # self.thread.start()
+        # print(f"[lib.infers.SegmentationPNET] running totalsegmentator in the bg. path: {req.get('image')}")
 
         # callbacks useful in case of pipeliens to consume intermediate output from each of the following stages
         # callback function should consume data and returns data (modified/updated)

@@ -163,7 +163,7 @@ class seg_pancreas_3d(seg_pancreas_base):
         # 添加检查，如果设置了skip_data_prep标志，就跳过数据准备
         if not args.skip_data_prep:
             print("Preparing everything...")
-            self.prepare_everything()
+            self.prepare_training_materials()
 
             ## TODO discover training with deepspeed
             # self.ds_config = {

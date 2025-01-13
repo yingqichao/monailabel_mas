@@ -4,17 +4,17 @@ class Args:
     general
     """
     mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_9.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
+    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448"                  ## signature for experiment
-    dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
+    dataset_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"               ## base dir for storage (depending on host)
     strict_load: bool = False
     """
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    eval: bool = False                           ## visualize preds on all slices, skip training
-    skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
+    eval: bool = True                           ## visualize preds on all slices, skip training
+    skip_data_prep: bool = True                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """
     task related

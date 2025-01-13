@@ -88,11 +88,16 @@ import importlib
 from utils.util import OrderedYaml, get_local_rank
 from monai.data import NibabelWriter
 import seg_pancreas_argparse
-args: Args = seg_pancreas_argparse.args
-initial_args = seg_pancreas_argparse.initial_args
 logger = seg_pancreas_argparse.logger
 logger_debug = seg_pancreas_argparse.logger_debug
-device = torch.device(f"cuda:{get_local_rank()}")
+device = seg_pancreas_argparse.device
+try:
+    args: Args = seg_pancreas_argparse.args
+    initial_args = seg_pancreas_argparse.initial_args
+except Exception as e:
+    from options.two_p5d.two_p5d_pe_448 import Args
+    args = Args()
+    initial_args = None
 """
 exampled cmd for torchrun:
 CUDA_VISIBLE_DEVICES=4,5,6,7 torchrun --nproc_per_node=4 --master_port 10055 ./seg_pancreas.py --mode 3d --disable_tb --signature meta+norm+panc --normalized --metadata --pancreas
@@ -152,10 +157,60 @@ class seg_pancreas_base():
 
 
     def prepare_data(self):
-        raise NotImplementedError("please implement prepare_data")
+        return self.prepare_data_typical_3d()
+    
 
     def prepare_model(self):
-        raise NotImplementedError("please implement prepare_model")
+        #### we need to in most times retain the shape of b*d, c, h, w to save casting
+        """
+        define normal model without any wrapper (e.g., deepspeed)
+        """
+        self.model = self.get_pytorch_model()
+        
+        # 只在训练时使用DDP，导出ONNX时不需要
+        if not args.skip_data_prep:
+            self.model = DistributedDataParallel(
+                self.model.to(device), 
+                device_ids=[device], 
+                bucket_cap_mb=100, 
+                find_unused_parameters=True
+            )
+        else:
+            self.model = self.model.to(device)
+
+        """
+        loading ckpt for normal ckpt
+        """
+        # ckpt_loaded = False
+        # import pdb;pdb.set_trace()
+        ###### NOTE loading pytorch model using torch.load is useless, as it will be omitted by the deepspeed training engine
+        # if (not args.enable_deepspeed) and (args.pretrain is not None and isinstance(args.pretrain, str)): 
+        #    ckpt_loaded = self.load_model(torch_load=True)
+
+
+        """
+        using deepspeed
+        """
+        if args.enable_deepspeed:
+            self.model = self.init_deepspeed_engine(mode="train" if not args.eval else "eval",
+                                                    tag=args.pretrain)
+
+        """
+        init kpi
+        """
+        self.best_metric = 0.4
+        self.best_metric_epoch = -1
+        if args.pretrain is not None:
+            try:
+                if "forcesave" not in args.pretrain:
+                    pretrain_metric = args.pretrain.split("_")[4]
+                    self.best_metric = float(pretrain_metric)
+                    logger.info(f"best metric set as {self.best_metric}")
+            except Exception as e:
+                logger.info(f"best metric set error: {args.pretrain}. Forced save?")
+               
+        return self.model
+    
 
     def prepare_losses(self):
         self.bce_with_logit_loss = nn.BCEWithLogitsLoss()#.to(device)
@@ -241,19 +296,60 @@ class seg_pancreas_base():
             self.optimizers.append(self.optimizer_backbone)
             # self.scalers.append(self.scaler_pancreas)
     
-    def prepare_everything(self):
+    def prepare_training_materials(self):
         """
         prepare :
         - dataset and loader
         - metric
         - post transform
-        - model
         - loss
+        - optimizers
+        - model 
+        NOTE: if prepare_training_materials is not called, please call prepare_model
+        """
+        base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin_normalized" if args.normalized else "datasets/origin")
+        self.base_dir = base_dir_default #if base_dir is None else base_dir
+
+        self.image_dir = os.path.join(self.base_dir, 'images_A')
+        self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
+        # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
+
+        mask_pancreas_dir_default = os.path.join(args.dataset_basedir, "datasets/425file_normalized_organ_segmentation" if args.normalized else "datasets/425_origin_organ_segmentation")
+        self.mask_pancreas_dir = mask_pancreas_dir_default #if mask_pancreas_dir is None else mask_pancreas_dir
+
+        self.file_format=".nii.gz"
+        
+        if args.normalized:
+            self.image_test_dir=[
+                    os.path.join(args.dataset_basedir, "datasets/184file_normalized/images_A"),
+                    os.path.join(args.dataset_basedir, "datasets/207file_normalized/images_A2"),
+                ]
+            
+            self.mask_pancreas_test_dir = [
+                os.path.join(args.dataset_basedir, "datasets/184file_normalized_organ_segmentation"),
+                os.path.join(args.dataset_basedir, "datasets/207file_normalized_organ_segmentation"),
+            ]
+        else:
+            self.image_test_dir=[
+                    os.path.join(args.dataset_basedir, "datasets/184file/images_A"),
+                    os.path.join(args.dataset_basedir, "datasets/207file/images_A2"),
+                ]
+            
+            self.mask_pancreas_test_dir = [
+                os.path.join(args.dataset_basedir, "datasets/184_origin_organ_segmentation"),
+                os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation"),
+            ]
+
+        """
+        metadata
         """
         if args.metadata:
             self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
             logger.info(f"[seg_pancreas_2d INIT] meta_key_words {self.meta_key_words}")
 
+        """
+        dataset and data_loaders
+        """
         positive_training_stuff, positive_val_stuff, test_stuff, negative_training_stuff, negative_val_stuff = self.prepare_data()
         self.train_ds, self.train_sampler, self.train_loader = positive_training_stuff
         self.val_ds, self.val_loader = positive_val_stuff
@@ -267,25 +363,22 @@ class seg_pancreas_base():
         else:
             self.negative_iter = None
 
+        """
+        metrices
+        """
         self.dice_metric = {
-            'main' :DCE(include_background=True, reduction="mean", get_not_nans=False)
+            'main': DCE(include_background=True, reduction="mean", get_not_nans=False)
         }
         if args.pancreas:
             self.dice_metric['pancreas'] = DCE(include_background=True, reduction="mean", get_not_nans=False)
 
-        self.model: UNet = self.prepare_model()
-        self.best_metric = 0.4
-        self.best_metric_epoch = -1
-        if args.pretrain is not None:
-            try:
-                if "forcesave" not in args.pretrain:
-                    pretrain_metric = args.pretrain.split("_")[4]
-                    self.best_metric = float(pretrain_metric)
-                    logger.info(f"best metric set as {self.best_metric}")
-            except Exception as e:
-                logger.info(f"best metric set error: {args.pretrain}. Forced save?")
-            ## eval to confirm (optional)
-            # self.eval_loop(epoch=self.best_metric_epoch)
+        self.model = self.prepare_model()
+
+        """
+        optimizers and losses
+        """
+        if not args.enable_deepspeed:
+            self.prepare_optimizers()
 
         self.prepare_losses()   
         
@@ -351,18 +444,20 @@ class seg_pancreas_base():
             inputs[idx] = inputs[idx][..., 0]
         return tuple(inputs)
     
-    """
-        Output: inputs 
-    """
+
     def preprocessing(self, batch_data: list):
-        raise NotImplementedError("please implement preprocessing")
-    
-    """
-        Output: inputs, labels [, others]
-    """
+        self.batch_data = Batch_data()
+        self.batch_data.consume(batch_data=batch_data, with_gt=False)
+
+
     def preprocessing_with_labels(self, batch_data: list):
-        raise NotImplementedError("please implement preprocessing")
+        # start_time = time.time()
+        self.batch_data = Batch_data()
+        self.batch_data.consume(batch_data=batch_data, with_gt=True)
+        # end_time1 = time.time()
+        # self.time_dict['preprocess'] = end_time1-start_time
     
+
     """
         Output: loss, outputs, info
     """
@@ -387,22 +482,30 @@ class seg_pancreas_base():
     def inference_for_testing(self):
         raise NotImplementedError("please implement inference_for_testing")
     
-    def plot_results(self, idx, epoch, inputs, outputs, interval, rank):
-        raise NotImplementedError("please implement plot_results")
 
-    def next_negative_sample(self):
-        try:
-            negative_samples = next(self.negative_iter).to(device)
-            if negative_samples.shape[0] != args.batch_size:
-                logger.info("throw stop iteration")
-                raise StopIteration("end of negative samples")
-        except StopIteration as e:
-            logger.info("refresh negative loader")
-            self.negative_iter = iter(self.negative_train_loader)
-            negative_samples = next(self.negative_iter).to(device)
-            logger.info(f"refresh:{negative_samples.shape[0]}")
+    def plot_results(self, idx, epoch, suffix="", interval=10, rank="", batch_slicing=slice(None, None, 4), 
+                     log_image_dir=None, name=None, batch_data=None):
+        # import pdb;pdb.set_trace()
+        # if kwargs is not None and len(kwargs)>0:
+        #     kwargs = {k:v[::4] for k,v in kwargs.items()}
+        self.plot_results_2d(idx=idx, epoch=epoch, suffix=suffix, interval=interval, 
+                             batch_slicing=batch_slicing, rank=rank, log_image_dir=log_image_dir, name=name, batch_data=batch_data)
+
+
+    ## deprecated
+    # def next_negative_sample(self):
+    #     try:
+    #         negative_samples = next(self.negative_iter).to(device)
+    #         if negative_samples.shape[0] != args.batch_size:
+    #             logger.info("throw stop iteration")
+    #             raise StopIteration("end of negative samples")
+    #     except StopIteration as e:
+    #         logger.info("refresh negative loader")
+    #         self.negative_iter = iter(self.negative_train_loader)
+    #         negative_samples = next(self.negative_iter).to(device)
+    #         logger.info(f"refresh:{negative_samples.shape[0]}")
         
-        return negative_samples
+    #     return negative_samples
     
     def test_loop(self, epoch="infer"):
         logger.info(f"start testing for epoch {epoch}")
@@ -424,12 +527,13 @@ class seg_pancreas_base():
                 logger.warn(e)
                 logger.warn(f"TEST FAILED!! Epoch: {epoch}. Skip and continue..")
 
+
     def eval_loop(self, epoch=None):
         """
         change model engine to inference engine
         """
         if args.enable_deepspeed:
-            self.model = self.init_deepspeed_engine(mode="eval")
+            self.model = self.init_deepspeed_engine(mode="eval", tag=None)
             self.model: DeepSpeedEngine
 
         logger.info(f"start evaluating for epoch {epoch}")
@@ -511,6 +615,7 @@ class seg_pancreas_base():
             self.test_loop(epoch=epoch)
         
         return metric
+
 
     @torch.enable_grad()
     def train_loop(self):
@@ -679,12 +784,19 @@ class seg_pancreas_base():
         raise NotImplementedError("please implement get_pytorch_model")
 
 
-    def init_deepspeed_engine(self, mode):
+    def init_deepspeed_engine(self, mode, tag=None):
+
         if mode=="train":
             self.training_model_engine, self.optimizer, _, _ = deepspeed.initialize(args=initial_args,
                                                             model=self.model,
                                                             model_parameters=self.model.parameters())
             logger.info("deepspeed TRAINING engine created.")
+
+            self.model = self.training_model_engine
+
+            if (args.pretrain is not None and isinstance(tag, str)):  # 确保pretrain是字符串
+                self.load_model(torch_load=False)
+
             return self.training_model_engine
         else:   
             ## inference engine. reload model and load ckpt from saved Inference.pth
@@ -700,7 +812,7 @@ class seg_pancreas_base():
             # logger.info("deepspeed INFERENCE engine created.")
             # return self.val_mode_engine
 
-            model = self.model_engine_to_module(log_ckpt_dir=log_ckpt_dir)
+            model = self.model_engine_to_module(log_ckpt_dir=log_ckpt_dir, tag=tag)
 
             return model
 

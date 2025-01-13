@@ -128,7 +128,6 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_pe):
         #     num_res_units=2,
         #     norm="batch",
         # )
-        self.init_model_for_monailabel()
 
         # Others
         self.epistemic_enabled = strtobool(conf.get("epistemic_enabled", "false"))
@@ -178,6 +177,7 @@ class SegmentationPNET(TaskConfig, seg_pancreas_2p5d_pe):
         }
 
         if self.epistemic_enabled:
+            from modified_monai.nets.Unet import UNet
             methods[f"{self.name}_epistemic"] = EpistemicScoring(
                 model=self.path,
                 network=UNet(
