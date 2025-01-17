@@ -83,7 +83,6 @@ from typing import Union, Tuple, List
 from modified_monai.metrics.dce import compute_iou
 from options.base_args import Args
 from utils.util import OrderedYaml, get_local_rank
-
 import seg_pancreas_argparse
 logger = seg_pancreas_argparse.logger
 logger_debug = seg_pancreas_argparse.logger_debug
@@ -92,7 +91,7 @@ try:
     args: Args = seg_pancreas_argparse.args
     initial_args = seg_pancreas_argparse.initial_args
 except Exception as e:
-    from options.two_p5d.two_p5d_pe_448 import Args
+    from options.two_p5d.two_p5d_448 import Args
     args = Args()
     initial_args = None
 
@@ -119,41 +118,6 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         """
         self.batch_data = Batch_data()
 
-        base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin_normalized" if args.normalized else "datasets/origin")
-        self.base_dir = base_dir_default if base_dir is None else base_dir
-
-        self.image_dir = os.path.join(self.base_dir, 'images_A')
-        self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
-        # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
-
-        mask_pancreas_dir_default = os.path.join(args.dataset_basedir, "datasets/425file_normalized_organ_segmentation" if args.normalized else "datasets/425_origin_organ_segmentation")
-        self.mask_pancreas_dir = mask_pancreas_dir_default if mask_pancreas_dir is None else mask_pancreas_dir
-
-        self.file_format=".nii.gz"
-        
-        logger.info("dir paths set")
-        # self.image_test_dir='/raid/datasets/origin_normalized/images_A' ## for debugging
-        if args.normalized:
-            self.image_test_dir=[
-                    os.path.join(args.dataset_basedir, "datasets/184file_normalized/images_A"),
-                    os.path.join(args.dataset_basedir, "datasets/207file_normalized/images_A2"),
-                ]
-            
-            self.mask_pancreas_test_dir = [
-                os.path.join(args.dataset_basedir, "datasets/184file_normalized_organ_segmentation"),
-                os.path.join(args.dataset_basedir, "datasets/207file_normalized_organ_segmentation"),
-            ]
-        else:
-            self.image_test_dir=[
-                    os.path.join(args.dataset_basedir, "datasets/184file/images_A"),
-                    os.path.join(args.dataset_basedir, "datasets/207file/images_A2"),
-                ]
-            
-            self.mask_pancreas_test_dir = [
-                os.path.join(args.dataset_basedir, "datasets/184_origin_organ_segmentation"),
-                os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation"),
-            ]
-
         """
         prepare dataset and model
         """
@@ -164,25 +128,14 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         if not args.skip_data_prep:
             print("Preparing everything...")
             self.prepare_training_materials()
-
-            ## TODO discover training with deepspeed
-            # self.ds_config = {
-            #     "tensor_parallel": {
-            #         "tp_size": 4  # Number of GPUs for tensor parallelism
-            #     },
-            #     "dtype": self.float_type,  # Use mixed precision for memory efficiency
-            # }
+        else:
+            self.model = self.prepare_model()
         
         """
         valid slices are only the 1/3 slices in the middle of each inference
         """
         self.valid_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
 
-            
-
-
-    def prepare_data(self):
-        return self.prepare_data_typical_3d()
     
     def get_pytorch_model(self):
         from modified_monai.nets.Unet import UNet
@@ -207,52 +160,6 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         )
 
 
-    def prepare_model(self):
-        #### we need to in most times retain the shape of b*d, c, h, w to save casting
-        """
-        define normal model without any wrapper (e.g., deepspeed)
-        """
-        self.model = self.get_pytorch_model()
-        
-        # 只在训练时使用DDP，导出ONNX时不需要
-        if not hasattr(args, 'skip_data_prep') or not args.skip_data_prep:
-            self.model = DistributedDataParallel(
-                self.model.to(device), 
-                device_ids=[device], 
-                bucket_cap_mb=100, 
-                find_unused_parameters=True
-            )
-        else:
-            self.model = self.model.to(device)
-
-        """
-        loading ckpt for normal ckpt
-        """
-        ckpt_loaded = False
-        # import pdb;pdb.set_trace()
-        ###### NOTE loading pytorch model using torch.load is useless, as it will be omitted by the deepspeed training engine
-        if (not args.enable_deepspeed) and (args.pretrain is not None and isinstance(args.pretrain, str)): 
-           ckpt_loaded = self.load_model(torch_load=True)
-
-
-        """
-        using deepspeed
-        """
-        if args.enable_deepspeed:
-            self.model = self.init_deepspeed_engine(mode="train")
-        
-        else:
-            self.prepare_optimizers()
-
-        """
-        loading ckpt for deepspeed
-        """
-        if not ckpt_loaded and (args.pretrain is not None and isinstance(args.pretrain, str)):  # 确保pretrain是字符串
-            self.load_model(torch_load=False)
-               
-        return self.model
-
-    
     @torch.no_grad()
     def inference_for_validation(self):
         # with autocast(device_type='cuda', dtype=self.float_type):
@@ -467,6 +374,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         slices_stride = slices_per_inference//3
         b, c, h, w, s = data.shape
         pred_main: MetaTensor = data.clone().zero_()
+        pred_main.data = pred_main.data-10 ## -10 is because if the tensors are zero, after sigmoid they will become thresh
         pred_main.meta = data.meta.copy()
         # pred_pancreas: MetaTensor = data.clone().zero_()
         slices_main_posneg = torch.zeros((s,1),device=data.device)
@@ -510,8 +418,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
 
         # print(f"[DEBUG] size of slices_main_posneg: {slices_main_posneg.shape}")
         print(f"[DEBUG] size of pred_main: {pred_main.shape}")
-        self.batch_data.outputs.main = self.post_trans(pred_main)
-
+    
         return pred_main #slices_main_posneg
 
 
@@ -547,7 +454,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         first input image and zeros, predict pancreas
         """
         pred_main = self.sliding_window_slicewise_infer(model=self.model, data=data, input_aux=None)
-
+        self.batch_data.outputs.main = self.post_trans(pred_main)
         """
         redo the interpolation
         """
@@ -561,8 +468,10 @@ class seg_pancreas_2p5d(seg_pancreas_base):
 
 
     @torch.no_grad()
-    def inferer(self, data: MetaTensor, model: nn.Module):
-       
+    def inferer(self, data: MetaTensor, model: nn.Module=None):
+        if model is None:
+            model = self.model
+
         b, c, orih, oriw, s = data.shape
         # h, w = self.roi_size[0], self.roi_size[1]
         model.eval()
@@ -584,6 +493,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
 
         logger.info(f"{data.min()} {data.max()}")
         pred_main: MetaTensor = data.clone().zero_()
+        pred_main.data = pred_main.data-10 ## -10 is because if the tensors are zero, after sigmoid they will become thresh
         pred_main.meta = data.meta.copy()
         # pred_pancreas: MetaTensor = data.clone().zero_()
         # self.slices_main_posneg = torch.zeros((s,1),device=data.device)
@@ -624,7 +534,7 @@ class seg_pancreas_2p5d(seg_pancreas_base):
         #                   log_image_dir=log_image_dir, name="debug.png", batch_data=self.batch_data)
 
         pred_main.data = pred_main
-        return pred_main[0]
+        return pred_main[0], None
 
 
     def one_pass(self, inputs_list, 
@@ -801,26 +711,6 @@ class seg_pancreas_2p5d(seg_pancreas_base):
 
     #     return loss, info
 
-    def preprocessing(self, batch_data: list):
-        self.batch_data = Batch_data()
-        self.batch_data.consume(batch_data=batch_data, with_gt=False)
-
-
-    def preprocessing_with_labels(self, batch_data: list):
-        start_time = time.time()
-        self.batch_data = Batch_data()
-        self.batch_data.consume(batch_data=batch_data, with_gt=True)
-        end_time1 = time.time()
-        self.time_dict['preprocess'] = end_time1-start_time
-
-    
-    def plot_results(self, idx, epoch, suffix="", interval=10, rank="", batch_slicing=slice(None, None, 4), 
-                     log_image_dir=None, name=None, batch_data=None):
-        # import pdb;pdb.set_trace()
-        # if kwargs is not None and len(kwargs)>0:
-        #     kwargs = {k:v[::4] for k,v in kwargs.items()}
-        self.plot_results_2d(idx=idx, epoch=epoch, suffix=suffix, interval=interval, 
-                             batch_slicing=batch_slicing, rank=rank, log_image_dir=log_image_dir, name=name, batch_data=batch_data)
 
 if __name__ == "__main__":
     steps = compute_steps_for_sliding_window(image_size=[544, 544], tile_size=(256, 256), tile_step_size=0.5)

@@ -206,6 +206,9 @@ class seg_pancreas_base():
                     pretrain_metric = args.pretrain.split("_")[4]
                     self.best_metric = float(pretrain_metric)
                     logger.info(f"best metric set as {self.best_metric}")
+                else:
+                    self.best_metric = args.best_metric_manual
+                    logger.info(f"best metric set as {self.best_metric}")
             except Exception as e:
                 logger.info(f"best metric set error: {args.pretrain}. Forced save?")
                
