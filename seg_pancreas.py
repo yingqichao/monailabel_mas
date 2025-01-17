@@ -830,7 +830,8 @@ class seg_pancreas_base():
         )
         print(f"convert_zero_checkpoint_to_fp32_state_dict SUCCESS: {consolidate_dir}")
 
-        state_dict = torch.load(os.path.join(consolidate_dir, "pytorch_model.bin"), map_location="cpu")
+        test_model_path = os.path.join(consolidate_dir, "pytorch_model.bin")
+        state_dict = torch.load(test_model_path, map_location="cpu")
 
         from collections import OrderedDict
         new_state_dict = OrderedDict()
@@ -839,6 +840,7 @@ class seg_pancreas_base():
                 name = k[7:]  # Remove 'module.' prefix
             new_state_dict[name] = v
         model.load_state_dict(new_state_dict, strict=args.strict_load)
+        print(f"test model loaded SUCCESS: {test_model_path}")
         model.eval()
 
         return model

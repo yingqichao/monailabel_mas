@@ -16,7 +16,7 @@ __pycache__/
 app/radiology/logs/
 # C extensions
 *.so
-
+*.bin
 # Distribution / packaging
 .Python
 build/

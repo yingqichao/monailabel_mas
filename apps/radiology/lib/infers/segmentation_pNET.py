@@ -80,7 +80,7 @@ from tqdm import tqdm
 # from seg_pancreas_2p5d import (seg_pancreas_2p5d, Batch_data)
 from seg_pancreas_2p5d_pe import (seg_pancreas_2p5d_pe, Batch_data)
 from seg_pancreas import seg_pancreas_base
-from totalsegmentator.python_api import totalsegmentator
+from multiprocessing import freeze_support
 import threading
 
 
@@ -192,41 +192,54 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         # inferer = self.inferer(data)
         # logger.info(f"Inferer:: {device} => {inferer.__class__.__name__} => {inferer.__dict__}")
 
-        self.network = self._get_network(device, data)
-        if self.network:
-            inputs = data[self.input_key]
-            inputs = inputs if torch.is_tensor(inputs) else torch.from_numpy(inputs)
-            inputs = inputs[None] if convert_to_batch else inputs
-            inputs = inputs.to(torch.device(device))
+        # self.network = self._get_network(device, data)
+        # if self.network:
+        print(f"[DEBUG] input/output key: {self.input_key} {self.output_label_key}")
+        inputs = data[self.input_key]
+        inputs = inputs if torch.is_tensor(inputs) else torch.from_numpy(inputs)
+        inputs = inputs[None] if convert_to_batch else inputs
+        inputs = inputs.to(torch.device(device))
 
-            with torch.no_grad():
-                # need to be without batch dim
-                print(f"[lib.infers.SegmentationPNET] shape of input: {inputs.shape} {type(inputs)}")
-                outputs, aux_outputs = self.inferer(data=inputs, thread=thread)
+        with torch.no_grad():
+            # need to be without batch dim
+            print(f"[lib.infers.SegmentationPNET] shape of input: {inputs.shape} {type(inputs)}")
+            outputs, aux_outputs = self.inferer(data=inputs, thread=thread)
 
-            if device.startswith("cuda"):
-                torch.cuda.empty_cache()
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
 
-            # if convert_to_batch:
-            #     if isinstance(outputs, dict):
-            #         outputs_d = decollate_batch(outputs)
-            #         outputs = outputs_d[0]
-            #     else:
-            #         outputs = outputs[0]
+        # if convert_to_batch:
+        #     if isinstance(outputs, dict):
+        #         outputs_d = decollate_batch(outputs)
+        #         outputs = outputs_d[0]
+        #     else:
+        #         outputs = outputs[0]
 
-            data[self.output_label_key] = outputs
-        else:
-            # consider them as callable transforms
-            pass #data = run_transforms(data, inferer, log_prefix="INF", log_name="Inferer")
+        data[self.output_label_key] = outputs
+        # else:
+        #     # consider them as callable transforms
+        #     pass #data = run_transforms(data, inferer, log_prefix="INF", log_name="Inferer")
         return data, aux_outputs
     
-    def run_totalsegmentator(self, input_path, output_path="temp.nii.gz"):
+    def run_totalsegmentator(self, input_path, output_path="/media/yingqichao/T7/monailabel/test.nii.gz"):
         from nibabel.nifti1 import Nifti1Image
+        
+        # logger.info(f"\n\n\n--------------IN RUN TOTALSEGMENTATOR--------------\n\n\n")
+        
+        logger.info(f"input_path:{input_path}")
+        logger.info(f"input_path:{output_path}")
+        
         # input_path = "/home/yingqichao/monailabel/datasets/207file_normalized/images_A2/100_A2_0.nii.gz"
         # output_path = "/home/yingqichao/Downloads/try12.nii.gz"
-        seg_img: Nifti1Image = totalsegmentator(input_path, output_path, ml=True, roi_subset=['pancreas'])
-        # print(f"type: {type(seg_img)}")
-        # print(f"shape: {seg_img.shape}")
+        
+        # seg_img: Nifti1Image = totalsegmentator(input_path, output_path, ml=True, roi_subset=['pancreas'])
+        # seg_img: Nifti1Image = totalsegmentator(input_path, output_path, ml=True, 
+        #                                         roi_subset=['pancreas'])
+        from totalsegmentator.python_api import totalsegmentator
+        seg_img: Nifti1Image = totalsegmentator(input_path, output_path, ml=True, roi_subset=['pancreas'], verbose=True)
+        
+        print(f"type: {type(seg_img)}")
+        print(f"shape: {seg_img.shape}")
 
         seg_img: np.ndarray =  seg_img.get_fdata().astype(np.float32)  ## numpy 
 
@@ -279,10 +292,12 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         """
         run totalsegmentor in the background
         """
-        self.thread = None
-        # self.thread = ReturnValueThread(target=self.run_totalsegmentator, args=(req.get("image"),))
-        # self.thread.start()
-        # print(f"[lib.infers.SegmentationPNET] running totalsegmentator in the bg. path: {req.get('image')}")
+        # self.thread = None
+        self.thread = ReturnValueThread(target=self.run_totalsegmentator, args=(req.get("image"),))
+        self.thread.start()
+        print(f"image path from request: {req.get('image')}")
+        # from nibabel.nifti1 import Nifti1Image
+        # seg_img: Nifti1Image = self.run_totalsegmentator(input_path=req.get("image"))
 
         # callbacks useful in case of pipeliens to consume intermediate output from each of the following stages
         # callback function should consume data and returns data (modified/updated)
@@ -314,21 +329,23 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
 
         start = time.time()
         print("------------------------------------------ running inference ------------------------------------")
+        pancreas_from_totalseg, slices_main_posneg, slices_pancreas_posneg = None, None, None
+
         if self.type == InferType.DETECTION:
             data = self.run_detector(data, device=device)
         else:
-            data, aux_outputs = self.run_inferer(data, device=device, thread=self.thread)
-            pancreas_from_totalseg, slices_main_posneg, slices_pancreas_posneg = aux_outputs
+            data, aux_outputs = self.run_inferer(data, device=device, thread=None) ## do not affect tumor pred. Otherwise, set thread=self.thread
+            if aux_outputs is not None:
+                pancreas_from_totalseg, slices_main_posneg, slices_pancreas_posneg = aux_outputs
 
-        print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
-
+        print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/dtype : {data['pred'].shape} {data['pred'].dtype}")
+ 
         if callback_run_inferer:
             data = callback_run_inferer(data)
         latency_inferer = time.time() - start
-        
+
         logger.info("\n\n------------------------------------------ data3 print ------------------------------------")
-        logger.info(f"data keys: {data.keys()}")
-        logger.info(f"data key&value: {data}")
+        print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/dtype : {data['pred'].shape} {data['pred'].dtype}")
         logger.info("\n------------------------------------------ end of data3 ------------------------------------\n\n")
 
         start = time.time()
@@ -352,10 +369,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         """
         consumes the outputs
         """
-        seg_img = thread.join()
-        # pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=data['pred'].device)
         # zero with shape of data['pred']
-        pancreas_from_totalseg = torch.zeros_like(data['pred'].data[0])
+        # pancreas_from_totalseg = torch.zeros_like(data['pred'].data[0])
         
         latency_post = time.time() - start
         
@@ -364,62 +379,45 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         logger.info(f"data key&value: {data}")
         logger.info("\n------------------------------------------ end of data4 ------------------------------------\n\n")
         
+        if data['pred'].dim()<4:
+            ## reserve the first channel for different classes.
+            data['pred'].data = data['pred'].data[None]
+
+        
+        seg_img = self.thread.join()
+        print(f"seg_img: {type(seg_img)}, {type(torch.from_numpy(seg_img))}")
+        if pancreas_from_totalseg is None:
+            pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=device)
+
+
         raw_pred_pnet = data['pred'].data[0]
-        raw_pred_pancreas = data['pred'].data[1]
-
-
         sum_raw_pnet = (raw_pred_pnet>0).sum()
-        sum_raw_pancreas = (raw_pred_pancreas>0).sum()
         sum_raw_pancreas_totalseg = (pancreas_from_totalseg>0).sum()
         print(f"[lib.infers.SegmentationPNET] AFTER POSTPROCESS: shape/min/max/dtype : {data['pred'].shape} {data['pred'].min()} {data['pred'].max()} {data['pred'].dtype}")
         print(f"[RAW Output] Number of pred_main: {sum_raw_pnet}")
-        print(f"[RAW Output] Number of pred_pancreas: {sum_raw_pancreas}")
         print(f"[RAW Output] Number of pancreas_from_totalseg: {sum_raw_pancreas_totalseg}")
 
         
         """
-        postprocess: 1. main prediction according to pos-neg
+        postprocess
         """
         orih, oriw, oris = data['pred'].data[0].shape
-        ## class 5: FP_pancreas_slicewise
-        condition = (slices_pancreas_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
-        # pred_pancreas = torch.where(condition, raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
-        # pred_fp_pancreas_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pancreas), raw_pred_pancreas)
+        
         pred_pancreas = pancreas_from_totalseg
-        pred_fp_pancreas_slicewise = torch.where((pred_pancreas==0)&(raw_pred_pancreas>0)&condition, raw_pred_pancreas, torch.zeros_like(raw_pred_pancreas))
+        slices_totalseg_positive = torch.sum(pred_pancreas, dim=tuple(range(pred_pancreas.dim()-1))).unsqueeze(0).unsqueeze(0).expand(orih, oriw, oris)>0
+        
+        pred_pnet = torch.where((raw_pred_pnet>0), 1, 0)
 
-        ## class 4: FP_PNET_slicewise
-        condition_pnet_slicewise = (slices_main_posneg >= self.pos_thresh)[None, None].repeat(orih, oriw, 1)
-        # pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
-        # pred_fp_pnet_slicewise = torch.where(condition, torch.zeros_like(raw_pred_pnet), raw_pred_pnet)
-        mask_sum_pancreas = pred_pancreas.sum(dim=(0, 1))
-        condition = (mask_sum_pancreas > 0).unsqueeze(0).unsqueeze(0).expand(orih, oriw, oris)
-        pred_pnet = torch.where(condition, raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
-        # pred_fp_pnet_slicewise = torch.where((~condition)&(condition_pnet_slicewise), raw_pred_pnet, torch.zeros_like(raw_pred_pnet))
-        # make pred_fp_pnet_slicewise with shape of data['pred']
-        pred_fp_pnet_slicewise = torch.zeros_like(data['pred'].data[0])
-        """
-        postprocess: 2. main should be within pancreas, and hide pncreas if overlapped with main
-        """
-        ## class 1: pnet recall
-        pred_pnet = torch.where((pred_pnet>0)&(pred_pancreas>0), pred_pnet, 0.)
-        ## class 2: pancreas recall
-        pred_pancreas_no_pnet = torch.where((pred_pnet==0)&(pred_pancreas>0), pred_pancreas, 0.)
-        ## class 3: pnet fp
-        # pred_fp_pnet = torch.where((pred_pnet>0)&(pred_pancreas==0), pred_pnet, 0.)
-        condition = (pred_pancreas.sum(dim=(0,1)) > 0).unsqueeze(0).unsqueeze(0).expand(orih, oriw, oris)
-        pred_fp_pnet = torch.where((pred_pnet>0)&(~condition), pred_pnet, 0.)
+        pred_pancreas_no_pnet = torch.where((pred_pnet==0)&(pred_pancreas>0), 1, 0)
+       
+        pred_fp_pnet = torch.where((pred_pnet>0)&(~slices_totalseg_positive), pred_pnet, 0.)
+        pred_pnet = torch.where((pred_pnet>0)&(slices_totalseg_positive), pred_pnet, 0.)
 
         sum_pred_pnet = (pred_pnet>0).sum()
         sum_pred_pancreas_no_pnet = (pred_pancreas_no_pnet>0).sum()
         sum_pred_fp_pnet = (pred_fp_pnet>0).sum()
-        sum_pred_fp_pnet_slicewise = (pred_fp_pnet_slicewise>0).sum()
-        sum_pred_fp_pancreas_slicewise = (pred_fp_pancreas_slicewise>0).sum()
         print(f"[ACTUAL Output] Number of pred_pnet: {sum_pred_pnet} {100*sum_pred_pnet/sum_raw_pnet}%")
-        print(f"[ACTUAL Output] Number of pred_pancreas_no_pnet: {sum_pred_pancreas_no_pnet}  {100*sum_pred_pancreas_no_pnet/sum_raw_pancreas}%")
         print(f"[ACTUAL Output] Number of pred_fp_pnet: {sum_pred_fp_pnet}  {100*sum_pred_fp_pnet/sum_raw_pnet}%")
-        print(f"[ACTUAL Output] Number of pred_fp_pnet_slicewise: {sum_pred_fp_pnet_slicewise}  {100*sum_pred_fp_pnet_slicewise/sum_raw_pnet}%")
-        print(f"[ACTUAL Output] Number of pred_fp_pancreas_slicewise: {sum_pred_fp_pancreas_slicewise}  {100*sum_pred_fp_pancreas_slicewise/sum_raw_pancreas}%")
 
 
         """
@@ -428,8 +426,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         data['pred'].data = pred_pnet
         data['pred'].data += pred_pancreas_no_pnet*2
         data['pred'].data += pred_fp_pnet*3
-        data['pred'].data = torch.where(pred_fp_pnet_slicewise>0, pred_fp_pnet_slicewise*4, data['pred'].data)
-        data['pred'].data = torch.where(pred_fp_pancreas_slicewise>0, pred_fp_pancreas_slicewise*5, data['pred'].data)
+        # data['pred'].data = torch.where(pred_fp_pnet_slicewise>0, pred_fp_pnet_slicewise*4, data['pred'].data)
+        # data['pred'].data = torch.where(pred_fp_pancreas_slicewise>0, pred_fp_pancreas_slicewise*5, data['pred'].data)
         if self.skip_writer or strtobool(data.get("skip_writer")):
             return None, dict(data)
 

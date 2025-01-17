@@ -8,7 +8,7 @@ class Args:
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448"                  ## signature for experiment
     dataset_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"               ## base dir for storage (depending on host)
-    strict_load: bool = False
+    strict_load: bool = True
     """
     workflow related
     """

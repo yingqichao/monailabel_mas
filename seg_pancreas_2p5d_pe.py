@@ -372,9 +372,10 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
     @torch.no_grad()
     def sliding_window_slicewise_infer(self, model: nn.Module, data: MetaTensor, input_aux: torch.Tensor=None):
+        # self.valid_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
         model.eval()
         slices_per_inference = args.Z_size
-        slices_stride = slices_per_inference//3
+        slices_stride = slices_per_inference//4
         b, c, h, w, s = data.shape
         pred_main: MetaTensor = data.clone().zero_()
         pred_main.data = pred_main.data-10 ## -10 is because if the tensors are zero, after sigmoid they will become thresh
@@ -386,7 +387,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         begin_idx = max(0,(s-max_slices)//2)
         end_idx = min(s, begin_idx+max_slices)
 
-        for i in tqdm(range(begin_idx, end_idx, slices_stride)):
+        for i in tqdm(range(begin_idx, end_idx, 2*slices_stride)):
             start = min(i, s-slices_per_inference) #max(0, i - 2)
             end = start+slices_per_inference #min(i+slices_per_inference, s)
             
@@ -412,7 +413,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             """
             Update prediction
             """
-            pred_main.data[..., start+slices_stride:start+2*slices_stride] = val_outputs_main[..., slices_stride:2*slices_stride].detach()
+            pred_main.data[..., start+slices_stride:end-slices_stride] = val_outputs_main[..., slices_stride:-slices_stride].detach()
             del val_outputs_main
             torch.cuda.empty_cache()
                 # slices_main_posneg[start+2:start+slices_per_inference-2, :] = outputs_classification[2: slices_per_inference-2, :]
@@ -495,21 +496,24 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         # data = F.interpolate(data, size=(h, w, s), mode="trilinear", align_corners=False)
 
         logger.info(f"{data.min()} {data.max()}")
-        pred_main: MetaTensor = data.clone().zero_()
-        pred_main.data = pred_main.data-10 ## -10 is because if the tensors are zero, after sigmoid they will become thresh
-        pred_main.meta = data.meta.copy()
+        
         # pred_pancreas: MetaTensor = data.clone().zero_()
         # self.slices_main_posneg = torch.zeros((s,1),device=data.device)
         # self.slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
 
-        pred_main = self.sliding_window_slicewise_infer(model=self.model, data=data, input_aux=None)
+        pred_main: MetaTensor = self.sliding_window_slicewise_infer(model=self.model, data=data, input_aux=None)
 
         """
         redo the interpolation
         """
-        pred_main = pred_main[..., h_left:-h_right, w_left:-w_right, :]
+        if h_right>0:
+            pred_main = pred_main[..., h_left:-h_right, :, :]
+            data = data[..., h_left:-h_right, :, :]
+        if w_right>0:
+            pred_main = pred_main[..., :, w_left:-w_right, :]
+            data = data[..., :, w_left:-w_right, :]
         # pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
-        data = data[..., h_left:-h_right, w_left:-w_right, :]
+        # data = data[..., h_left:-h_right, w_left:-w_right, :]
 
         """
         for debugging
