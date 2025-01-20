@@ -68,16 +68,10 @@ import torch.nn.functional as F
 from options.base_args import Args
 from utils.util import OrderedYaml, get_local_rank
 import seg_pancreas_argparse
+args: Args = seg_pancreas_argparse.args
+initial_args = seg_pancreas_argparse.initial_args
 logger = seg_pancreas_argparse.logger
 logger_debug = seg_pancreas_argparse.logger_debug
-device = seg_pancreas_argparse.device
-try:
-    args: Args = seg_pancreas_argparse.args
-    initial_args = seg_pancreas_argparse.initial_args
-except Exception as e:
-    from options.three_d.three_d_256 import Args
-    args = Args()
-    initial_args = None
 
 
 class RandSpatialCrop(Randomizable, Crop):
