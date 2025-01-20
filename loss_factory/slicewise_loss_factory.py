@@ -1,0 +1,149 @@
+import time
+import logging
+import os
+import sys
+import tempfile
+from glob import glob
+import math
+from monai.data.meta_tensor import MetaTensor
+import monai.losses
+import nibabel as nib
+import numpy as np
+import torch
+from torch.utils.tensorboard import SummaryWriter
+import torch.nn as nn
+import monai
+import logging
+import seg_pancreas_argparse
+import deepspeed
+from deepspeed import DeepSpeedEngine
+from torch.nn.parallel import DistributedDataParallel
+from torch.utils.data.distributed import DistributedSampler
+from options.base_args import Args
+from argparse import Namespace
+import shutil
+from utils.util import OrderedYaml, get_local_rank
+from modified_monai.metrics.dce import DCE
+from modified_monai.losses.focal_loss import FocalLoss
+import torch.nn.functional as F
+
+logger: logging.Logger = seg_pancreas_argparse.logger
+logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
+device = seg_pancreas_argparse.device
+args: Args = seg_pancreas_argparse.args
+initial_args: Namespace = seg_pancreas_argparse.initial_args
+
+
+class LossFactory():
+
+    def __init__(
+            self
+        ) -> None:
+
+        self.loss_per_sample = {}
+        self.bce_with_logit_loss = nn.BCEWithLogitsLoss()#.to(device)
+        self.l2_loss = nn.MSELoss()#.to(device)
+        self.l1_loss = nn.L1Loss()#.to(device)
+        self.focal_loss = FocalLoss(gamma=2.0, alpha=0.8)#.to(device)
+        self.focal_masked_loss = FocalLoss(gamma=2.0, alpha=0.8)#.to(device)
+        self.class_loss = self.bce_with_logit_loss 
+        self.seg_loss = monai.losses.DiceLoss(sigmoid=True)#.to(device)
+
+
+    def reset(self,):
+        self.loss_per_sample = {}
+
+
+    def classificate_positive_negative_slices(self, loss: torch.Tensor, info: str, output_classification: MetaTensor, labels: MetaTensor, hyperparam=0.1,
+                                              slices=None):
+        indices_main = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+        
+        ## downsample slices if needed
+        if slices is not None:
+            output_classification = output_classification[slices]
+            indices_main = indices_main[slices]
+
+        class_labels = indices_main[..., None].float()
+        loss_class: torch.Tensor = self.class_loss(output_classification, class_labels)
+
+        ### aggregate to total loss
+        loss += (1 if args.detach_neg else hyperparam)*loss_class
+        info += f",    class: {loss_class.item():.4f}"
+        return loss, info
+
+
+    def slicewise_segment(self, loss: torch.Tensor, info: str, outputs: MetaTensor, labels: MetaTensor, labels_pancreas: MetaTensor=None,
+                                signature="main", hyperparam=1., loss_fn=None, slicewise_weight=None,
+                                slices=None):
+        ## downsample slices if needed
+        if slices is not None:
+            outputs = outputs[..., slices]
+            labels = labels[..., slices]
+            if slicewise_weight is not None:
+                slicewise_weight = slicewise_weight[slices]
+
+        # indices = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+        indices_pancreas = torch.sum(labels, dim=tuple(range(labels_pancreas.dim()-1)))>args.min_tumor_size_required
+        # labels_metric = labels #labels[..., indices]
+        # outputs_metric = outputs #outputs[..., indices]
+        
+        loss_seg: torch.Tensor = 0
+        ## per slice weighting
+        min_required_slice = 10
+        valid_slice = 0
+        for i in range(outputs.shape[-1]):
+            slice_w = slicewise_weight[i] if slicewise_weight is not None else 1
+            if indices_pancreas[i]:
+                ## if we disable dice
+                loss_seg += 1*self.seg_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
+                if signature=="main":
+                    ## additional bce loss within pancreas region to encourage correct pnet prediction
+                    loss_seg += self.focal_masked_loss(outputs[..., i:i+1], labels[..., i:i+1], weight=labels_pancreas[..., i:i+1])*slice_w
+                    loss_seg /= 2
+                valid_slice += 1
+            else:
+                if valid_slice<min_required_slice:
+                    loss_seg += args.hyperparam_negative*self.bce_with_logit_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
+                    valid_slice += 1
+        # logger_debug.debug(f"total seg loss: {loss_seg}")
+        loss_seg /= (valid_slice+1e-6) #indices.sum() #outputs.shape[-1]
+        loss_seg += hyperparam*loss_seg
+
+        ### aggregate to total loss
+        loss += loss_seg
+        info += f",    {signature}: {loss_seg.item():.4f}"
+        # if signature=="main":
+        #     info += f",    pos_main: {indices.sum().item():.1f}"
+        return loss, info
+    
+
+    @torch.enable_grad()
+    def index_l1_prediction(self, loss: torch.Tensor, info: str, outputs_idx: MetaTensor, labels_idx: torch.Tensor):
+        outputs_idx = F.sigmoid(outputs_idx)
+        l1_loss: torch.Tensor = self.l1_loss(outputs_idx, labels_idx)
+        loss += l1_loss
+        info += f",    idx: {l1_loss.item():.4f}"
+        return loss, info
+
+
+    ### MARKED AS DEPRECATED
+    # def slicewise_pancreas_not_tumor_supervision(self, loss, info, outputs_main, hyperparam=0.1):
+    #     inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
+    #     indices_pancreas = torch.sum(labels_pancreas, dim=tuple(range(1, labels_pancreas.dim())))>10 ## exceeds 10 pixels
+    #     indices_main = torch.sum(labels_main, dim=tuple(range(1, labels_main.dim())))>10 ## exceeds 10 pixels
+    #     indices_pancreas_not_main = torch.logical_and(indices_pancreas, torch.logical_not(indices_main))
+
+    #     loss_PnT = 0
+    #     if indices_pancreas_not_main.sum()>0:
+    #         labels_PnT = labels_main[indices_pancreas_not_main]
+    #         outputs_PnT = outputs_main[indices_pancreas_not_main]
+    #         loss_PnT += self.bce_with_logit_loss(outputs_PnT[:], labels_PnT)
+    #         info += f",    PnT: {loss_PnT.item():.4f}"
+        
+    #     ### aggregate to total loss
+    #     loss += hyperparam * loss_PnT
+    #     info += f",    pos_PnT: {indices_pancreas_not_main.sum().item():.1f}"
+    #     return loss, info
+
+
+    

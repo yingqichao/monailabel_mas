@@ -60,11 +60,12 @@ from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data.distributed import DistributedSampler
 
 from modified_monai.utils.utils import (
-    stitch_images, postprocess, copy_layer_params, divisable_2d, window_adjust, permute_2d,
-    Batch_data, compute_gaussian, compute_steps_for_sliding_window
+    stitch_images, postprocess, copy_layer_params, compute_gaussian, compute_steps_for_sliding_window
+)
+from sample_factory.sample import (
+    Batch_data
 )
 import pandas as pd
-from icassp_dataprocess.data_preprocess import get_Z_location
 import math
 
 from modified_monai.metrics.dce import DCE
@@ -86,16 +87,14 @@ from utils.util import OrderedYaml, get_local_rank
 import seg_pancreas_argparse
 
 import seg_pancreas_argparse
-logger = seg_pancreas_argparse.logger
-logger_debug = seg_pancreas_argparse.logger_debug
+from options.base_args import Args
+from argparse import Namespace
+
+logger: logging.Logger = seg_pancreas_argparse.logger
+logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
 device = seg_pancreas_argparse.device
-try:
-    args: Args = seg_pancreas_argparse.args
-    initial_args = seg_pancreas_argparse.initial_args
-except Exception as e:
-    from options.two_d.two_d_448 import Args
-    args = Args()
-    initial_args = None
+args: Args = seg_pancreas_argparse.args
+initial_args: Namespace = seg_pancreas_argparse.initial_args
 
 class seg_pancreas_2d(seg_pancreas_base):
 
@@ -203,52 +202,6 @@ class seg_pancreas_2d(seg_pancreas_base):
             fuse_all=True
         )
 
-
-    def prepare_model(self):
-        #### we need to in most times retain the shape of b*d, c, h, w to save casting
-        """
-        define normal model without any wrapper (e.g., deepspeed)
-        """
-        self.model = self.get_pytorch_model()
-        
-        # 只在训练时使用DDP，导出ONNX时不需要
-        if not hasattr(args, 'skip_data_prep') or not args.skip_data_prep:
-            self.model = DistributedDataParallel(
-                self.model.to(device), 
-                device_ids=[device], 
-                bucket_cap_mb=100, 
-                find_unused_parameters=True
-            )
-        else:
-            self.model = self.model.to(device)
-
-        """
-        loading ckpt for normal ckpt
-        """
-        ckpt_loaded = False
-        # import pdb;pdb.set_trace()
-        ###### NOTE loading pytorch model using torch.load is useless, as it will be omitted by the deepspeed training engine
-        if (not args.enable_deepspeed) and (args.pretrain is not None and isinstance(args.pretrain, str)): 
-           ckpt_loaded = self.load_model(torch_load=True)
-
-
-        """
-        using deepspeed
-        """
-        if args.enable_deepspeed:
-            self.model = self.init_deepspeed_engine(mode="train")
-        
-        else:
-            self.prepare_optimizers()
-
-        """
-        loading ckpt for deepspeed
-        """
-        if not ckpt_loaded and (args.pretrain is not None and isinstance(args.pretrain, str)):  # 确保pretrain是字符串
-            self.load_model(torch_load=False)
-               
-        return self.model
-
     
     @torch.no_grad()
     def inference_for_validation(self):
@@ -320,14 +273,6 @@ class seg_pancreas_2d(seg_pancreas_base):
 
         # import pdb;pdb.set_trace()
     
-
-    @torch.enable_grad()
-    def index_l1_prediction(self, loss, info, outputs_idx, labels_idx):
-        outputs_idx = F.sigmoid(outputs_idx)
-        l1_loss = self.l1_loss(outputs_idx, labels_idx)
-        loss += l1_loss
-        info += f",    idx: {l1_loss.item():.4f}"
-        return loss, info
 
     @torch.enable_grad()
     def inference_for_training(self, epoch):

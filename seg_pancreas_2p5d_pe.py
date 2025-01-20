@@ -60,11 +60,12 @@ from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data.distributed import DistributedSampler
 
 from modified_monai.utils.utils import (
-    stitch_images, postprocess, copy_layer_params, divisable_2d, window_adjust, permute_2d,
-    Batch_data, compute_gaussian, compute_steps_for_sliding_window
+    stitch_images, postprocess, copy_layer_params, compute_gaussian, compute_steps_for_sliding_window
+)
+from sample_factory.sample import (
+    Batch_data
 )
 import pandas as pd
-from icassp_dataprocess.data_preprocess import get_Z_location
 import math
 
 from modified_monai.metrics.dce import DCE
@@ -84,58 +85,46 @@ from modified_monai.metrics.dce import compute_iou
 from options.base_args import Args
 from utils.util import OrderedYaml, get_local_rank
 import seg_pancreas_argparse
-logger = seg_pancreas_argparse.logger
-logger_debug = seg_pancreas_argparse.logger_debug
+from options.base_args import Args
+from argparse import Namespace
+
+logger: logging.Logger = seg_pancreas_argparse.logger
+logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
 device = seg_pancreas_argparse.device
-try:
-    args: Args = seg_pancreas_argparse.args
-    initial_args = seg_pancreas_argparse.initial_args
-except Exception as e:
-    from options.two_p5d.two_p5d_pe_448 import Args
-    args = Args()
-    initial_args = None
+args: Args = seg_pancreas_argparse.args
+initial_args: Namespace = seg_pancreas_argparse.initial_args
 
 class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
-    def init(
-        self, base_dir=None, mask_pancreas_dir=None,
-    ) -> None:
+    # def init(
+    #     self, base_dir=None, mask_pancreas_dir=None,
+    # ) -> None:
         
-        self.base_dir = base_dir
-        seg_pancreas_base.init(self, base_dir=base_dir)
+    #     self.base_dir = base_dir
+    #     seg_pancreas_base.init(self, base_dir=base_dir)
         
-        # self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
-        # logger.info(f"[seg_pancreas_2p5d Pseudo INIT] meta_key_words {self.meta_key_words}")
+    #     # self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
+    #     # logger.info(f"[seg_pancreas_2p5d Pseudo INIT] meta_key_words {self.meta_key_words}")
 
     def __init__(
-        self, base_dir=None, mask_pancreas_dir=None,
+        self #, base_dir=None, mask_pancreas_dir=None,
     ) -> None:
 
         super().__init__()
 
-        """
-        task-related variables
-        """
-        self.batch_data = Batch_data()
-
-        """
-        prepare dataset and model
-        """
-
-        # self.labels_size, self.labels_G, self.labels_diag_kw, self.meta_key_words = self.prepare_metadata()
-        # logger.info(f"[seg_pancreas_2p5d_dual INIT] meta_key_words {self.meta_key_words}")
-        # 添加检查，如果设置了skip_data_prep标志，就跳过数据准备
         if not args.skip_data_prep:
             logger.info("Preparing training materials...")
             self.prepare_training_materials()
         else:
-            logger.info("Preparing everything...")
-            self.model = self.prepare_model()
+            logger.info("Preparing model... (not preparing other training materials)")
+            best_metric = self.model_factory.prepare_model(model_torch=self.get_pytorch_model())
+            if best_metric is not None:
+                self.best_metric = best_metric
         
         """
         valid slices are only the 1/3 slices in the middle of each inference
         """
-        self.valid_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
+        self.valid_inference_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
 
     
     def get_pytorch_model(self):
@@ -155,7 +144,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             residual_wrapper=Wrap2p5D,
             batch_size=args.batch_size,
             detach_sub_task=args.detach_neg,
-            metadata_classification=[] if not args.metadata else self.meta_key_words,
+            metadata_classification=[] if not args.metadata else self.metadata_factory.meta_key_words,
             predict_targets = {'main'},
             fuse_all=True,
             pe=True
@@ -165,90 +154,40 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
     
     @torch.no_grad()
     def inference_for_validation(self):
-        # with autocast(device_type='cuda', dtype=self.float_type):
-        # self.model.eval()
-        inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
-        val_outputs, _ = self.model(inputs, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
-        val_outputs_main = self.post_trans(val_outputs["main"])
-        # val_outputs_pancreas = self.post_trans(val_outputs["pancreas"])
-        # output_diff = (val_outputs_main-val_outputs_pancreas).sum()
-        # logger.info(f"prediction diff: {output_diff.item()}")
-
-        ## filter out zero masks (use 2d metric)
-        # import pdb;pdb.set_trace()
-        labels_main = torch.where(labels_main>0.5, 1., 0.)
-        indices_main = torch.sum(labels_main, dim=tuple(range(labels_main.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
-        # indices_pancreas = torch.sum(labels_pancreas, dim=tuple(range(labels_pancreas.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
-        labels_metric = labels_main[..., indices_main]
-        val_outputs_metric = val_outputs_main[..., indices_main]
-        # labels_metric_pancreas = labels_pancreas[..., indices_pancreas]
-        # val_outputs_metric_pancreas = val_outputs_pancreas[..., indices_pancreas]
+        self.model_factory.model.eval()
+        with autocast(device_type='cuda', dtype=torch.float32):
+            inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
+            val_outputs, _ = self.model_factory.model(inputs, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
+            val_outputs_main = self.post_trans(val_outputs["main"])
+            self.batch_data.outputs.main = val_outputs_main
         
-        # import pdb;pdb.set_trace()
-        # compute metric for current iteration
-        Dce, Intersect = None, None
-        if labels_metric.sum()>0:
-            # self.dice_metric['main'](y_pred=val_outputs_metric[:], y=labels_metric)
-            Dce, Intersect = compute_iou(y_pred=val_outputs_metric[..., self.valid_slices], 
-                                         y=labels_metric[..., self.valid_slices], 
-                                         ignore_empty=False,
-                                         get_intersect=True)
-            Dce, Intersect = Dce.item(), Intersect.item()
-            logger.info(f"RANK {get_local_rank()}: PNET: DCE {Dce} Intersect {Intersect}") # pancreas: {metric_pancreas}")
+        
+        self.metric_factory.update_metrics(filename=self.batch_data.image_name, 
+                                           period=args.EVAL,
+                                           outputs={"main": self.batch_data.outputs.main},
+                                           labels={"main": self.batch_data.labels.main},
+                                           valid_inference_slices={"main": self.valid_inference_slices},
+                                           )
 
-            kpi_sample = {
-                "dice_main": Dce,
-                "intersect_main": Intersect,
-            }
-
-            for k, v in kpi_sample.items():
-                if k not in self.kpi_evalset.keys():
-                    self.kpi_evalset[k] = []
-                self.kpi_evalset[k].append(v)
-        # if labels_metric_pancreas.sum()>0:
-        #     self.dice_metric['pancreas'](y_pred=val_outputs_metric_pancreas[:], y=labels_metric_pancreas)
-
-
-        self.batch_data.outputs.main = val_outputs_main
-        # self.batch_data.outputs.pancreas = val_outputs_pancreas
-
-        # import pdb;pdb.set_trace()
         
 
     @torch.no_grad()
     def inference_for_testing(self):
-        # with autocast(device_type='cuda', dtype=self.float_type):
-        # self.model.eval()
-        inputs, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.pancreas
-        val_outputs, _ = self.model(inputs, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
-        # import pdb;pdb.set_trace()
-        val_outputs_main = self.post_trans(val_outputs["main"])
-        # val_outputs_pancreas = self.post_trans(val_outputs["pancreas"])
-        # output_diff = (val_outputs_main-val_outputs_pancreas).sum()
-        # logger.info(f"prediction diff: {output_diff.item()}")
-        # import pdb;pdb.set_trace()
+        self.model_factory.model.eval()
+        with autocast(device_type='cuda', dtype=torch.float32):
+            inputs, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.pancreas
+            val_outputs, _ = self.model_factory.model(inputs, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
 
-        self.batch_data.outputs.main = val_outputs_main
-        # self.batch_data.outputs.pancreas = val_outputs_pancreas
-
-        # import pdb;pdb.set_trace()
+            val_outputs_main = self.post_trans(val_outputs["main"])
+            
+            self.batch_data.outputs.main = val_outputs_main
     
 
     @torch.enable_grad()
-    def index_l1_prediction(self, loss, info, outputs_idx, labels_idx):
-        outputs_idx = F.sigmoid(outputs_idx)
-        l1_loss = self.l1_loss(outputs_idx, labels_idx)
-        loss += l1_loss
-        info += f",    idx: {l1_loss.item():.4f}"
-        return loss, info
-
-    @torch.enable_grad()
-    def inference_for_training(self, epoch):
-        # self.model.train()
+    def inference_for_training(self):
+        self.model_factory.model.train()
         loss_aggregate = 0
-        # inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
-        # labels_idx = self.batch_data.labels.main_idx
-        # b, c, h, w = self.batch_data.labels.main.shape
+        
         input_images = [
             self.batch_data.inputs.main,
             self.batch_data.inputs.negative,
@@ -284,36 +223,20 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                 slicewise_weight_main=None, slicewise_weight_pancreas=None
             """
             loss_aggregate, info, outputs_main, outputs_pancreas = self.one_pass(
-                                                        inputs_list=[input_images[idx], None],
-                                                        labels_list=[labels_main[idx], None], 
-                                                        labels_pancreas_list=[labels_pancreas[idx], None], 
-                                                        labels_idx_list=[labels_idx_main[idx], None],
-                                                        labels_pancreas_idx_list=[labels_idx_pancreas[idx], None],
-                                                        info=f"[ {info_prefix[idx]} pred ] ",
-                                                        hyperparam=hyperparams[idx],
-                                                        slicewise_weight_main=None, #self.batch_data.slice_wt_main,
-                                                        slicewise_weight_pancreas=None, #self.batch_data.slice_wt_pancreas,
-                                                    )
-            logger.info(f"RANK {get_local_rank()} EPOCH {epoch} BEST {self.best_metric} ({self.best_metric_epoch}).  {info}")
-            # if args.enable_deepspeed:
-            #     self.model.step()
-            # else:
-            #     for optimizer, params in zip(self.optimizers, self.model_params):
-            #         # optimizer.step()
-            #         try:
-            #             self.scaler.unscale_(optimizer)
-            #             nn.utils.clip_grad_norm_(params, 10)
-            #             self.scaler.step(optimizer) 
-            #             optimizer.zero_grad()
-            #         except AssertionError as e:
-            #             logger.info(f"An error occurred: {e}")
-                
-            #     self.scaler.update()
+                                                inputs_list=[input_images[idx], None],
+                                                labels_list=[labels_main[idx], None], 
+                                                labels_pancreas_list=[labels_pancreas[idx], None], 
+                                                labels_idx_list=[labels_idx_main[idx], None],
+                                                labels_pancreas_idx_list=[labels_idx_pancreas[idx], None],
+                                                info=f"[ {info_prefix[idx]} pred ] ",
+                                                hyperparam=hyperparams[idx],
+                                                slicewise_weight_main=None, #self.batch_data.slice_wt_main,
+                                                slicewise_weight_pancreas=None, #self.batch_data.slice_wt_pancreas,
+                                            )
+            logger.info(f"RANK {get_local_rank()} EPOCH {self.epoch} BEST {self.best_metric} ({self.best_metric_epoch}).  {info}")
 
-            """
-            collect results
-            """
-            if idx==0:
+
+            if idx==0:                                                                                ### colect the training results
                 self.batch_data.outputs.main = self.post_trans(outputs_main)
                 # self.batch_data.outputs.pancreas = self.post_trans(outputs_pancreas)
                 loss_main, info_main = loss_aggregate, info
@@ -326,53 +249,38 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         step after two-passes * two-samples
         """
         if args.enable_deepspeed:
-            self.model.step()
+            self.model_factory.model.step()
         else:
-            for optimizer, params in zip(self.optimizers, self.model_params):
+            for optimizer, params in zip(self.model_factory.optimizers, self.model_factory.model_params):
                 # optimizer.step()
                 try:
-                    self.scaler.unscale_(optimizer)
+                    self.model_factory.scaler.unscale_(optimizer)
                     nn.utils.clip_grad_norm_(params, 10)
-                    self.scaler.step(optimizer) 
+                    self.model_factory.scaler.step(optimizer) 
                     optimizer.zero_grad()
                 except AssertionError as e:
                     logger.info(f"An error occurred: {e}")
 
-            self.scaler.update()
+            self.model_factory.scaler.update()
 
         self.global_training_step += 1
 
-        """
-        get metric also in training
-        """
-        self.batch_data.labels.main = torch.where(self.batch_data.labels.main>0.5, 1., 0.)  ## convert soft label to hard
-        indices_main = torch.sum(self.batch_data.labels.main, dim=tuple(range(self.batch_data.labels.main.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
-        # indices_pancreas = torch.sum(self.batch_data.labels.pancreas, dim=tuple(range(self.batch_data.labels.pancreas.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
-        labels_metric = self.batch_data.labels.main[..., indices_main]
-        val_outputs_metric = self.batch_data.outputs.main[..., indices_main]
-        # labels_metric_pancreas = self.batch_data.labels.pancreas[..., indices_pancreas]
-        # val_outputs_metric_pancreas = self.batch_data.outputs.pancreas[..., indices_pancreas]
-        if labels_metric.sum()>0:
-            Dce, Intersect = compute_iou(y_pred=val_outputs_metric[..., self.valid_slices], 
-                                         y=labels_metric[..., self.valid_slices], 
-                                         ignore_empty=False,
-                                         get_intersect=True)
-        # if labels_metric_pancreas.sum()>0:
-        #     self.dice_metric['pancreas'](y_pred=val_outputs_metric_pancreas[:], y=labels_metric_pancreas)
-
-            # metrices = [self.dice_metric['main'].aggregate().item()] #, self.dice_metric['pancreas'].aggregate().item()]
-            # metric = metrices[0]
-            # metric_pancreas = metrices[1]
-            logger.info(f"RANK {get_local_rank()}: PNET: DCE {Dce.item()} Intersect {Intersect.item()}") # pancreas: {metric_pancreas}")
-        # for k, v in self.dice_metric.items():
-        #     v.reset()
+        
+        ## get metric also in training
+        self.metric_factory.update_metrics(filename=self.batch_data.image_name, 
+                                           period=args.TRAIN,
+                                           outputs={"main": self.batch_data.outputs.main},
+                                           labels={"main": self.batch_data.labels.main},
+                                           losses={"main": loss_main.item()},
+                                           valid_inference_slices={"main": self.valid_inference_slices},
+                                           )
 
         return loss_main, info_main
     
 
     @torch.no_grad()
     def sliding_window_slicewise_infer(self, model: nn.Module, data: MetaTensor, input_aux: torch.Tensor=None):
-        # self.valid_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
+        # self.valid_inference_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
         model.eval()
         slices_per_inference = args.Z_size
         slices_stride = slices_per_inference//4
@@ -399,16 +307,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             # Forward pass
             val_outputs, aux_outputs = model(input_slice, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
             val_outputs_main: torch.Tensor = val_outputs["main"]
-            # val_outputs_pancreas = val_outputs["pancreas"]
-            # outputs_classification = aux_outputs["pos_neg"][0]
-            # outputs_slice_idx = aux_outputs["pos_neg"][1]
-            # lowres_predictions = aux_outputs["lowres_predictions"]
-
-            # val_outputs_main = self.post_trans(val_outputs_main)
-            # logger.info(f"Number of pred_main: {(val_outputs_main>0).sum()}")
-            
-            # val_outputs_main = val_outputs_main.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
-            # val_outputs_pancreas = val_outputs_pancreas.reshape(b, -1, 1, h, w).permute(0, 2, 3, 4, 1)
+          
             
             """
             Update prediction
@@ -416,11 +315,8 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             pred_main.data[..., start+slices_stride:end-slices_stride] = val_outputs_main[..., slices_stride:-slices_stride].detach()
             del val_outputs_main
             torch.cuda.empty_cache()
-                # slices_main_posneg[start+2:start+slices_per_inference-2, :] = outputs_classification[2: slices_per_inference-2, :]
         
-        # slices_main_posneg = slices_main_posneg.squeeze()
 
-        # logger.info(f"[DEBUG] size of slices_main_posneg: {slices_main_posneg.shape}")
         logger.info(f"[DEBUG] size of pred_main: {pred_main.shape}")
     
         return pred_main #slices_main_posneg
@@ -429,52 +325,20 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
     @torch.no_grad()
     def inference_for_visualization(self, data: MetaTensor, input_aux: MetaTensor=None, idx=None):
-        """
-        we [!!! no longer] need to revert the permute to get original 3D format
-        """
-        # _, c, h, w = data.shape
-        # data = data.reshape(self.batch_size, -1, c, h, w).permute(0,2,3,4,1)
-        # if input_aux is not None:
-            # input_aux = input_aux.reshape(self.batch_size, -1, c, h, w).permute(0,2,3,4,1)
-
-        # b, c, orih, oriw, s = data.shape
-
-        """
-        since UNET downsampled five times with stride 2, 2-D shape should be divisable by 32
-        """
-        # newh = (orih//32+1)*32
-        # neww = (oriw//32+1)*32
-        # h_left, h_right = (newh-orih)//2, (newh-orih)-(newh-orih)//2
-        # w_left, w_right = (neww-oriw)//2, (neww-oriw)-(neww-oriw)//2
-        # h, w = newh, neww
-
-        # data = F.pad(data, (0,0,w_left,w_right,h_left,h_right,0,0,0,0))
-        # input_aux = F.pad(input_aux, (0,0,w_left,w_right,h_left,h_right,0,0,0,0))
-
-        # h, w = self.roi_size[0], self.roi_size[1]
+        
         logger.info(f"datashape: {data.shape} {input_aux.shape}")
-        self.model.eval()
+        self.model_factory.model.eval()
         """
         first input image and zeros, predict pancreas
         """
-        pred_main = self.sliding_window_slicewise_infer(model=self.model, data=data, input_aux=None)
+        pred_main = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
         self.batch_data.outputs.main = self.post_trans(pred_main)
-        """
-        redo the interpolation
-        """
-        # pred_main = pred_main[..., h_left:-h_right, w_left:-w_right, :]
-        # pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
-        # data = data[..., h_left:-h_right, w_left:-w_right, :]
-
-        #### post processing is done in sliding_window_slicewise_infer because of gaussian weighting
-        # self.batch_data.outputs.main = pred_main.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw)
-        # self.batch_data.outputs.pancreas = pred_pancreas.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw)
-
+        
 
     @torch.no_grad()
     def inferer(self, data: MetaTensor, model: nn.Module=None):
         if model is None:
-            model = self.model
+            model = self.model_factory.model
 
         b, c, orih, oriw, s = data.shape
         # h, w = self.roi_size[0], self.roi_size[1]
@@ -501,7 +365,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         # self.slices_main_posneg = torch.zeros((s,1),device=data.device)
         # self.slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
 
-        pred_main: MetaTensor = self.sliding_window_slicewise_infer(model=self.model, data=data, input_aux=None)
+        pred_main: MetaTensor = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
 
         """
         redo the interpolation
@@ -515,42 +379,18 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         # pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
         # data = data[..., h_left:-h_right, w_left:-w_right, :]
 
-        """
-        for debugging
-        """
-        # self.slices_main_posneg = slices_main_posneg.squeeze()
-        # self.slices_pancreas_posneg = slices_pancreas_posneg.squeeze()
-        # score_list = [f"{item:3f}" for item in self.slices_main_posneg.cpu().tolist()]
-        # score_list_pancreas = [f"{item:3f}" for item in self.slices_pancreas_posneg.cpu().tolist()]
-        # logger.info(f"------------------------------------------------------")
-        # logger.info(f"[inferer debug pos_neg score] {score_list}")
-        # logger.info(f"------------------------------------------------------")
-        # logger.info(f"[inferer debug pos_neg score pancreas] {score_list_pancreas}")
-        # logger.info(f"------------------------------------------------------")
-        # self.batch_data = Batch_data(logger_debug=logger_debug)
-        # logger.info(f"[inferer debug after inference data] {data.max()} {data.min()} {data.shape}")
-        # logger.info(f"[inferer debug after inference pred_main] {pred_main.max()} {pred_main.min()} {pred_main.shape}")
-        # logger.info(f"[inferer debug after inference pred_pancreas] {pred_pancreas.max()} {pred_pancreas.min()} {pred_pancreas.shape}")
-        # # logger.info(f"shape: {(b, c, orih, oriw, s )}")
-        # self.batch_data.inputs.main = data.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw)
-        # self.batch_data.outputs.main = self.post_trans(pred_main.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw))
-        # self.batch_data.outputs.pancreas = self.post_trans(pred_pancreas.permute(0,4,1,2,3).reshape(b * s, c, orih, oriw))
-        # log_image_dir = os.path.join(os.getcwd(), "apps", "radiology", "logs")
-        # logger.info(f"[CWD LOG] {log_image_dir}")
-        # self.plot_results(0, 0, interval=100, rank="", batch_slicing=slice(None, None, 8), 
-        #                   log_image_dir=log_image_dir, name="debug.png", batch_data=self.batch_data)
 
         pred_main.data = pred_main
         return pred_main[0], None
 
 
-    def one_pass(self, inputs_list, 
-                 labels_list, labels_pancreas_list, 
-                 labels_idx_list=None, labels_pancreas_idx_list=None, 
-                 info="", hyperparam=1, 
-                 slicewise_weight_main=None, slicewise_weight_pancreas=None, epoch=None,
-                 loss_aggregate=0):
-        # self.model.train()
+    def one_pass(self, inputs_list: List[MetaTensor], 
+                 labels_list: List[MetaTensor], labels_pancreas_list: List[MetaTensor], 
+                 labels_idx_list: List[MetaTensor]=None, labels_pancreas_idx_list: List[MetaTensor]=None, 
+                 info: str="", hyperparam=1, 
+                 slicewise_weight_main: List[MetaTensor]=None, slicewise_weight_pancreas: List[MetaTensor]=None,
+                 loss_aggregate: torch.Tensor=0):
+        # self.model_factory.model.train()
         ## training speed debug
         with autocast(device_type='cuda', dtype=self.float_type):
             positive_inputs, negative_inputs = inputs_list[0], inputs_list[1]
@@ -563,7 +403,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             """
             # b, c, h, w = positive_inputs.shape
 
-            outputs, aux_outputs = self.model(positive_inputs, predict_targets={"main"})
+            outputs, aux_outputs = self.model_factory.model(positive_inputs, predict_targets={"main"})
             outputs_main = outputs["main"]
             # outputs_pancreas = outputs["pancreas"]
             outputs_bin_main = aux_outputs["pos_neg"][0]
@@ -572,52 +412,32 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             # outputs_slice_idx_pancreas = aux_outputs["pos_neg"][2]
             # lowres_predictions = aux_outputs["lowres_predictions"]
             ## investigate diff between predictions
-            output_main_temp = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
+            output_main_temp: MetaTensor = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
             gt_main_mean, gt_pancreas_mean = positive_labels.mean(), positive_pancreas_labels.mean()
             pred_main_mean = output_main_temp.mean() #, output_pancreas_temp.mean()
             # output_diff = (output_main_temp-output_pancreas_temp).abs().mean()
 
 
-            loss = 0
+            loss: torch.Tensor = 0
             info += f"main_gt:{100*gt_main_mean.item():.5f}/{100*pred_main_mean.item():.5f}" #, panc_gt:{100*gt_pancreas_mean.item():.5f}/{100*pred_pancreas_mean.item():.5f}"
 
             ## filter out zero masks (use 2d metric)
             """
             segmenting PNET loss (containing classify pos and neg)
             """
-            loss, info = self.slicewise_segment(loss, info, 
+            loss, info = self.loss_factory.slicewise_segment(loss=loss, info=info, 
                                                 outputs=outputs_main, 
                                                 labels=positive_labels, 
+                                                labels_pancreas=positive_pancreas_labels,
                                                 signature="main",
                                                 hyperparam=1, slicewise_weight=slicewise_weight_main,
-                                                slices=self.valid_slices)
-            loss, info = self.classificate_positive_negative_slices(loss, info, 
+                                                slices=self.valid_inference_slices)
+            loss, info = self.loss_factory.classificate_positive_negative_slices(loss=loss, info=info, 
                                                                     output_classification=outputs_bin_main, 
                                                                     labels=positive_labels, 
-                                                                    slices=self.valid_slices)
+                                                                    slices=self.valid_inference_slices)
             # loss, info = self.index_l1_prediction(loss, info, outputs_slice_idx_main[:1], positive_labels_idx)
-            # """
-            # segmenting PANCREAS loss (containing classify pos and neg)
-            # """
-            # loss, info = self.slicewise_segment(loss, info, 
-            #                                     outputs=outputs_pancreas, 
-            #                                     labels=positive_pancreas_labels, 
-            #                                     signature="pancreas",
-            #                                     hyperparam=1, slicewise_weight=slicewise_weight_pancreas)
-            # loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_pancreas, positive_pancreas_labels)
-            # loss, info = self.index_l1_prediction(loss, info, outputs_slice_idx_pancreas[:1], positive_pancreas_labels_idx)
-
-            # loss /= 2
-
-            # if lowres_predictions is not None:
-            #     for idx in range(len(lowres_predictions)):
-            #         _, _, htmp, wtmp = lowres_predictions[idx][predict_targets].shape
-            #         labels_down = F.interpolate(positive_labels, size=(htmp, wtmp), mode="bilinear", align_corners=False)
-            #         loss, info = self.slicewise_segment(loss, info, 
-            #                                             outputs=lowres_predictions[idx][predict_targets], 
-            #                                             labels=labels_down, 
-            #                                             signature=f"lr_{idx}", 
-            #                                             hyperparam=0.5)
+           
 
             loss *= hyperparam
 
@@ -625,22 +445,12 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             # loss.backward()#retain_graph=True)
         
 
-        # """
-        # inference for training negative (disabled. see inference_for_training)
-        # """
-        # _, info_neg = self.inference_for_training_negative(epoch=epoch, 
-        #                                                    inputs=negative_inputs, 
-        #                                                    labels=negative_labels, 
-        #                                                    labels_idx=negative_labels_idx,
-        #                                                    hyperparam=self.hyperparam_negative*hyperparam,
-        #                                                    predict_targets=predict_targets)
-        # logger.info(info_neg)
         loss_aggregate += loss
         # import pdb;pdb.set_trace()
         if args.enable_deepspeed:
-            self.model.backward(loss_aggregate)
+            self.model_factory.model.backward(loss_aggregate)
         else:
-            self.scaler.scale(loss_aggregate).backward() 
+            self.model_factory.scaler.scale(loss_aggregate).backward() 
 
         return loss_aggregate, info, outputs_main, None #outputs_pancreas
 

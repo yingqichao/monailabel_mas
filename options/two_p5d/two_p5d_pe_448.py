@@ -7,14 +7,14 @@ class Args:
     pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448"                  ## signature for experiment
-    dataset_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"               ## base dir for storage (depending on host)
+    dataset_basedir: str = "/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     strict_load: bool = True
     """
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    eval: bool = True                           ## visualize preds on all slices, skip training
-    skip_data_prep: bool = True                  ## skip data prepare if using the code in monailabel
+    eval: bool = False                           ## visualize preds on all slices, skip training
+    skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """
     task related
@@ -39,7 +39,7 @@ class Args:
     model training setting (e.g., input shape, etc.)
     """
     train_rate: float = 0.9                      ## train-val split (DEFAULT 9-1) 
-    spatial_size: int = 448
+    spatial_size: int = 384
     Z_size: int = 64
     batch_size: int = 1
     num_epoch: int = 1000
@@ -48,13 +48,13 @@ class Args:
     model validation setting (e.g., input shape, etc.)
     """      
 
-    val_interval:int = 5
+    val_interval:int = 2
     val_epoch_thresh: int = -1
-    val_spatial_size: int = 448
+    val_spatial_size: int = 384
     """
     model testing setting (e.g., input shape, etc.)
     """   
-
+    test_interval:int = 2
     test_metric_thresh: float = 0.5
 
     """
@@ -74,3 +74,10 @@ class Args:
     """
     img_ext: str = "png"                         ## image format extention for logging images
     
+
+    """
+    below are definitions for constants (to avoid mis-spelling!)
+    """
+    EVAL = "eval"
+    TRAIN = "train"
+    TEST = "test"

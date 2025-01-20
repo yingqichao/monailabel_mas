@@ -62,7 +62,6 @@ from modified_monai.utils.utils import (
     stitch_images, postprocess, copy_layer_params
 )
 import pandas as pd
-from icassp_dataprocess.data_preprocess import get_Z_location
 
 
 from modified_monai.metrics.dce import DCE

@@ -56,7 +56,7 @@ class Args:
     """
     model testing setting (e.g., input shape, etc.)
     """   
-
+    test_interval:int = 5
     test_metric_thresh: float = 0.5
 
     """
@@ -75,4 +75,13 @@ class Args:
     misc. (relatively stable)
     """
     img_ext: str = "png"                         ## image format extention for logging images
+
+
+
+    """
+    below are definitions for constants (to avoid mis-spelling!)
+    """
+    EVAL = "eval"
+    TRAIN = "train"
+    TEST = "test"
     

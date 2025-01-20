@@ -12,6 +12,9 @@ import nibabel as nib
 import torch.nn.functional as F
 from tqdm import tqdm
 import pandas as pd
+
+from data_preparation.three_d_slices_factory import get_Z_location
+
 ## max~min: 3071~-1024
 ## liquid: -10~10
 ## air: -1000
@@ -123,30 +126,6 @@ def process_nifti_folder(folder_path, output_path="./image_info.csv"):
 
     df.to_csv(output_path, index=False)
     print(f"CSV file has been saved to {output_path}")
-
-
-def get_Z_location(image_dir, csv_path='/raid/datasets/origin/Z_location.csv', remove_list_path="/raid/datasets/origin/delete_samples.txt"):
-    remove_set = None
-    with open(remove_list_path, "r") as f:
-            files = f.readlines()
-            remove_set = set([item.strip()+f"{'A' if 'A' in image_dir else 'V'}.nii.gz" for item in files])
-
-    df = pd.read_csv(csv_path, sep=',')
-    Z_location = {}
-    for index, row in df.iterrows():
-        columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
-        Z_location[row['Filename']] = {}
-        for col in columns:
-            z_col = row[col][1:-1]
-            z_col = z_col.split(",")
-            start_idx, end_idx = int(z_col[0]), int(z_col[1])
-            interval = end_idx+1-start_idx
-            if interval<=0:
-                print(f"[Error in mask] {row}. skip..")
-            else:
-                Z_location[row['Filename']][col] = (start_idx, end_idx, interval)
-    
-    return Z_location, remove_set
 
 
 def store_Z_location(image_dir='/raid/datasets/origin_normalized/Mask_A', output_path='./Z_location.csv', remove_list_path="/raid/datasets/origin/delete_samples.txt"):

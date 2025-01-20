@@ -142,6 +142,9 @@ class RandSpatialCrop(Randomizable, Crop):
         self.state_dict = {}   ## store the idx and occurence of method calling to see which call is pancreas mask 
         # self.crop_size = output_size if crop_size is None else crop_size
 
+        self.image_name: str = None
+
+
     def pad(self, img):
         """
         padding if img_size is smaller than the required unified size
@@ -328,7 +331,7 @@ class RandSpatialCrop(Randomizable, Crop):
         self.gt_tumor_roi_loc[self.image_name]['Mask X location'] = (h_min, h_max, (h_min+h_max)//2, h_max-h_min)
         self.gt_tumor_roi_loc[self.image_name]['Mask Y location'] = (w_min, w_max, (w_min+w_max)//2, w_max-w_min)
         self.gt_tumor_roi_loc[self.image_name]['Mask Z location'] = (s_min, s_max, (s_min+s_max)//2, s_max-s_min)
-        logger.info(f"RANK {get_local_rank()} GT: {self.gt_tumor_roi_loc[self.image_name]}")
+        logger.info(f"RANK {get_local_rank()}  {self.image_full_name} GT: {self.gt_tumor_roi_loc[self.image_name]}")
 
 
     def crop_roi(self, img: MetaTensor):
@@ -341,34 +344,18 @@ class RandSpatialCrop(Randomizable, Crop):
 
         for idx in range(3):      
             """
-            get bbx info from pancreas
-            """
-            idx_start, idx_end, idx_center, interval = idx_info[columns[idx]]
-            # interval = idx_end - idx_start
-            # idx_lack = min(self.output_size[idx], img_size[idx]) - interval
-            
-            """
             maximally ensure that the roi is centered in the input
             the np.random.randint part is a perturbation
             """
-            # if idx_lack>0: ## we lack valid slices
-            #     rnd_begin[idx] = idx_start-idx_lack//2+np.random.randint(-idx_lack//4,idx_lack//4)
-            # elif idx_lack<0: ## there are abundant frames
-            #     rnd_begin[idx] = idx_start-idx_lack//2+np.random.randint(idx_lack//4,-idx_lack//4)
-            # else:
-            #     rnd_begin[idx] = idx_start
+            idx_start, idx_end, idx_center, interval = idx_info[columns[idx]]
+            
             rnd_center = np.random.randint(idx_start, idx_end+1)
-            # if idx==2:
-            #     logger.info(f"RANK {get_local_rank()} idx_center: {idx_center}")
-            #     logger.info(f"RANK {get_local_rank()} img_size: {self.output_size}")
+            
             rnd_begin[idx] = rnd_center-self.output_size[idx]//2
-            # if idx==2:
-            #     logger.info(f"RANK {get_local_rank()} rnd_begin: {rnd_begin[idx]}")
-            #     logger.info(f"RANK {get_local_rank()} img_size[idx]-self.output_size[idx]: {img_size[idx]-self.output_size[idx]}")
+            
             rnd_begin[idx] = min(img_size[idx]-self.output_size[idx], rnd_begin[idx])
             rnd_begin[idx] = max(0, rnd_begin[idx])
 
-        logger.info(f"RANK {get_local_rank()} Cropped: {rnd_begin}")
         return rnd_begin
     
 
@@ -404,7 +391,6 @@ class RandSpatialCrop(Randomizable, Crop):
             ori_shape = img_size
             new_shape = [args.spatial_size, args.spatial_size, args.Z_size]
             new_scale = [o_scale*o_shape/n_shape for o_scale, o_shape, n_shape in zip(original_scale, ori_shape, new_shape)]
-            logger.info(f"RANK {get_local_rank()} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
             img.data = F.interpolate(img.data[None], size=tuple(new_shape), mode='trilinear', align_corners=False)
         
         else:
@@ -412,7 +398,8 @@ class RandSpatialCrop(Randomizable, Crop):
             img.data = F.interpolate(img.data[None], scale_factor=tuple(scale_factor), mode='trilinear', align_corners=False)
             ori_shape = img_size
             new_shape = img.data.shape[-3:]
-            logger.info(f"RANK {get_local_rank()} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
+        
+        logger.info(f"RANK {get_local_rank()}  {self.image_full_name} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
 
         img.data = img.data[0]
         ## update meta
@@ -470,6 +457,7 @@ class RandSpatialCrop(Randomizable, Crop):
                                 rnd_begin[2]:rnd_begin[2]+self.output_size[2]
                                 ]
 
+                logger.info(f"RANK {get_local_rank()}  {self.image_full_name} Cropped: {rnd_begin}")
                 ###### provably synchronized  
                 # print("----------")
                 # print(img_size)
@@ -527,7 +515,8 @@ class RandSpatialCrop(Randomizable, Crop):
         Apply the transform to `img`, assuming `img` is channel-first and
         slicing doesn't apply to the channel dim.
         """
-        self.image_name = os.path.basename(img.meta["filename_or_obj"])
+        self.image_full_name = img.meta["filename_or_obj"]
+        self.image_name: str = os.path.basename(self.image_full_name)
         if self.image_name not in self.state_dict.keys():
             self.state_dict[self.image_name] = {"occurence": 0}
 
