@@ -4,10 +4,10 @@ class Args:
     general
     """
     mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
+    pretrain: str = None #"best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448"                  ## signature for experiment
-    dataset_basedir: str = "/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
+    dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     strict_load: bool = True
     """
     workflow related
@@ -39,7 +39,7 @@ class Args:
     model training setting (e.g., input shape, etc.)
     """
     train_rate: float = 0.9                      ## train-val split (DEFAULT 9-1) 
-    spatial_size: int = 384
+    spatial_size: int = 448
     Z_size: int = 64
     batch_size: int = 1
     num_epoch: int = 1000
@@ -50,7 +50,7 @@ class Args:
 
     val_interval:int = 2
     val_epoch_thresh: int = -1
-    val_spatial_size: int = 384
+    val_spatial_size: int = 448
     """
     model testing setting (e.g., input shape, etc.)
     """   

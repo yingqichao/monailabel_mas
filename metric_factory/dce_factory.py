@@ -42,7 +42,7 @@ class MetricSample:
     ) -> None:
         self.losses: Dict[str, List] = {}
         self.metrices: Dict[str, List] = {}
-        self.period: str = period
+        self.period: str = period                                                                    ## train and eval
         self.filename: str = filename
 
     def add(self, period:str, metrices: Dict[str, float]=None, losses: Dict[str, float]=None):
@@ -105,7 +105,7 @@ class MetricFactory():
             self
         ) -> None:
 
-        self.metrices_per_sample: Dict[MetricSample] = {}
+        self.metrices_per_sample: Dict[str, MetricSample] = {}
         self.metric_function = {
             "main": DCE(include_background=True, reduction="mean", get_not_nans=False)
         }

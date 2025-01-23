@@ -99,7 +99,7 @@ class LossFactory():
                 if signature=="main":
                     ## additional bce loss within pancreas region to encourage correct pnet prediction
                     loss_seg += self.focal_masked_loss(outputs[..., i:i+1], labels[..., i:i+1], weight=labels_pancreas[..., i:i+1])*slice_w
-                    loss_seg /= 2
+
                 valid_slice += 1
             else:
                 if valid_slice<min_required_slice:

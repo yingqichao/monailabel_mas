@@ -251,10 +251,8 @@ def sigmoid_focal_loss(
         alpha=0.5
 
     if weight is not None:
-        # alpha if t==1; (1-alpha) if t==0
         alpha_factor = torch.where(weight>0.5, alpha, 1-alpha)
-        alpha_factor = alpha_factor/max(alpha, 1-alpha)
-        alpha_factor = target * alpha_factor + (1 - target) * (1 - alpha_factor)
+        # alpha_factor = target * alpha_factor + (1 - target) * (1 - alpha_factor)
         loss = alpha_factor * loss
 
         # ## because the masked area will lower result, we augment the loss by 1/mask_size
