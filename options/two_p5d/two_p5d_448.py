@@ -6,7 +6,7 @@ class Args:
     mode: str = "2p5d"                           ## 2d, 2p5d or 3d
     pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_9.pth"                          ## checkpoint name
     model: str = "default"                       ## signature for model arch
-    signature: str = "2p5d_1d448"                  ## signature for experiment
+    signature: str = "2p5d_448"                  ## signature for experiment
     dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
     strict_load: bool = False
     """
@@ -74,3 +74,10 @@ class Args:
     """
     img_ext: str = "png"                         ## image format extention for logging images
     
+
+    """
+    below are definitions for constants (to avoid mis-spelling!)
+    """
+    EVAL = "eval"
+    TRAIN = "train"
+    TEST = "test"

@@ -68,10 +68,69 @@ import torch.nn.functional as F
 from options.base_args import Args
 from utils.util import OrderedYaml, get_local_rank
 import seg_pancreas_argparse
+from typing import List, Dict
 args: Args = seg_pancreas_argparse.args
 initial_args = seg_pancreas_argparse.initial_args
 logger = seg_pancreas_argparse.logger
 logger_debug = seg_pancreas_argparse.logger_debug
+
+
+def rescale_nifti(img: MetaTensor, new_scale: List[float], original_scale: List[float] = None, filename: str="PATH_NOT_PROVIDED"):
+    """
+    input shape should be B, C, H, W, S
+    """
+    img_size = img.peek_pending_shape()
+    ###### prepare affine
+    if original_scale is None:
+        affine: torch.Tensor = img.meta.get('affine', None)
+        original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
+
+    if hasattr(args, "absolute_reshape") and args.absolute_reshape:
+        ## convert the whole sample into shape [C, args.spatial_size, args.spatial_size, args.Z_size]
+        h, w = img_size[0], img_size[1]
+        if h>448 and w>448:
+            img_size = [448, 448, img_size[-1]]
+            begin_h, begin_w = (h-448)//2, (w-448)//2
+            img = img[..., begin_h:begin_h+448, begin_w:begin_w+448, :]
+
+        ori_shape = img_size
+        new_shape = [args.spatial_size, args.spatial_size, args.Z_size]
+        new_scale = [o_scale*o_shape/n_shape for o_scale, o_shape, n_shape in zip(original_scale, ori_shape, new_shape)]
+        img.data = F.interpolate(img.data, size=tuple(new_shape), mode='trilinear', align_corners=False)
+    
+    else:
+        scale_factor = [o/n for o, n in zip(original_scale, new_scale)]
+        img.data = F.interpolate(img.data, scale_factor=tuple(scale_factor), mode='trilinear', align_corners=False)
+        ori_shape = img_size
+        new_shape = img.data.shape[-3:]
+
+    logger.info(f"RANK {get_local_rank()}  {filename} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
+
+
+    return img
+
+
+def get_roi(img: MetaTensor):
+    """
+    input shape should be C, H, W, S, without batch!
+    """
+    collapsed_mask = img[0]
+    threshold = 10
+    # Find the first and last indices in each dimension where the sum is >= threshold
+    h_sum = collapsed_mask.sum(dim=(1, 2))
+    w_sum = collapsed_mask.sum(dim=(0, 2))
+    s_sum = collapsed_mask.sum(dim=(0, 1))
+
+    h_indices = torch.nonzero(h_sum >= threshold).squeeze()
+    w_indices = torch.nonzero(w_sum >= threshold).squeeze()
+    s_indices = torch.nonzero(s_sum >= threshold).squeeze()
+
+    # Get the first and last indices for each dimension
+    h_min, h_max = h_indices[0].item(), h_indices[-1].item()
+    w_min, w_max = w_indices[0].item(), w_indices[-1].item()
+    s_min, s_max = s_indices[0].item(), s_indices[-1].item()
+
+    return (h_min, h_max), (w_min, w_max), (s_min, s_max)
 
 
 class RandSpatialCrop(Randomizable, Crop):
@@ -137,9 +196,10 @@ class RandSpatialCrop(Randomizable, Crop):
         # self.crop_size = output_size if crop_size is None else crop_size
 
         self.image_name: str = None
+        self.image_full_name: str = None
 
 
-    def pad(self, img):
+    def pad(self, img: MetaTensor):
         """
         padding if img_size is smaller than the required unified size
         """
@@ -170,7 +230,7 @@ class RandSpatialCrop(Randomizable, Crop):
 
         return img
     
-    def do_random_rotate(self, img, key=""):
+    def do_random_rotate(self, img: MetaTensor, key=""):
         """
         get rand_k
         """
@@ -196,7 +256,7 @@ class RandSpatialCrop(Randomizable, Crop):
 
         return out
 
-    def do_random_flip(self, img, key="main"):
+    def do_random_flip(self, img: MetaTensor, key="main"):
         """
         get spatial_axis
         """
@@ -305,21 +365,7 @@ class RandSpatialCrop(Randomizable, Crop):
         if self.image_name in self.gt_tumor_roi_loc:
             return
 
-        collapsed_mask = img[0]
-        threshold = 10
-        # Find the first and last indices in each dimension where the sum is >= threshold
-        h_sum = collapsed_mask.sum(dim=(1, 2))
-        w_sum = collapsed_mask.sum(dim=(0, 2))
-        s_sum = collapsed_mask.sum(dim=(0, 1))
-
-        h_indices = torch.nonzero(h_sum >= threshold).squeeze()
-        w_indices = torch.nonzero(w_sum >= threshold).squeeze()
-        s_indices = torch.nonzero(s_sum >= threshold).squeeze()
-
-        # Get the first and last indices for each dimension
-        h_min, h_max = h_indices[0].item(), h_indices[-1].item()
-        w_min, w_max = w_indices[0].item(), w_indices[-1].item()
-        s_min, s_max = s_indices[0].item(), s_indices[-1].item()
+        (h_min, h_max), (w_min, w_max), (s_min, s_max) = get_roi(img=img)
 
         self.gt_tumor_roi_loc[self.image_name] = {}
         self.gt_tumor_roi_loc[self.image_name]['Mask X location'] = (h_min, h_max, (h_min+h_max)//2, h_max-h_min)
@@ -357,7 +403,6 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         get rand_k. default scale_factors=[0.75, 0.75, 1.]
         """
-        img_size = img.peek_pending_shape() ## shape is actually [C, H, W, S]
         idx_info: dict = self.state_dict[self.image_name]
         # if 'rescale_niftii' in idx_info.keys():
         #     ## GET
@@ -371,30 +416,9 @@ class RandSpatialCrop(Randomizable, Crop):
         #     ## SET
         #     idx_info['rescale_niftii'] = new_scale
         #     is_rnd_setter = "SET"
-        affine: torch.Tensor = img.meta.get('affine', None)
-        original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
-
-        if hasattr(args, "absolute_reshape") and args.absolute_reshape:
-            ## convert the whole sample into shape [C, args.spatial_size, args.spatial_size, args.Z_size]
-            h, w = img_size[0], img_size[1]
-            if h>448 and w>448:
-                img_size = [448, 448, img_size[-1]]
-                begin_h, begin_w = (h-448)//2, (w-448)//2
-                img = img[:, begin_h:begin_h+448, begin_w:begin_w+448, :]
-
-            ori_shape = img_size
-            new_shape = [args.spatial_size, args.spatial_size, args.Z_size]
-            new_scale = [o_scale*o_shape/n_shape for o_scale, o_shape, n_shape in zip(original_scale, ori_shape, new_shape)]
-            img.data = F.interpolate(img.data[None], size=tuple(new_shape), mode='trilinear', align_corners=False)
         
-        else:
-            scale_factor = [o/n for o, n in zip(original_scale, new_scale)]
-            img.data = F.interpolate(img.data[None], scale_factor=tuple(scale_factor), mode='trilinear', align_corners=False)
-            ori_shape = img_size
-            new_shape = img.data.shape[-3:]
+        img = rescale_nifti(img=img[None], new_scale=new_scale, filename=self.image_full_name)
         
-        logger.info(f"RANK {get_local_rank()}  {self.image_full_name} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
-
         img.data = img.data[0]
         ## update meta
         affine[0,0] *= new_scale[0]/original_scale[0]
@@ -509,7 +533,7 @@ class RandSpatialCrop(Randomizable, Crop):
         Apply the transform to `img`, assuming `img` is channel-first and
         slicing doesn't apply to the channel dim.
         """
-        self.image_full_name = img.meta["filename_or_obj"]
+        self.image_full_name: str = img.meta["filename_or_obj"]
         self.image_name: str = os.path.basename(self.image_full_name)
         if self.image_name not in self.state_dict.keys():
             self.state_dict[self.image_name] = {"occurence": 0}

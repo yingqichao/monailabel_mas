@@ -199,7 +199,7 @@ class Writer:
         logger.info(f"------------------------------------------ data print ------------------------------------")
         logger.info(f"data keys: {data.keys()}")
         logger.info(f"data['pred'] shape: {data['pred'].shape}")
-        logger.info(f"data key&value: {data}")
+        # logger.info(f"data key&value: {data}")
         logger.info(f"------------------------------------------ end of data ------------------------------------")
 
         if isinstance(data[self.label], MetaTensor):

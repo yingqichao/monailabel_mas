@@ -45,7 +45,7 @@ device = torch.device(f"cuda:{get_local_rank()}")
     # Arguments were provided
 parser = argparse.ArgumentParser()
 parser.add_argument('--local_rank', type=int, default=-1)
-parser.add_argument('--config', type=str, default="two_p5d.two_p5d_pe_448")
+parser.add_argument('--pnet_model_config', type=str, default="two_p5d.two_p5d_pe_448_eval")
 parser = deepspeed.add_config_arguments(parser)
 initial_args: Namespace = parser.parse_known_args()[0]
 logger.info(f"initial_args: {initial_args}")
@@ -53,7 +53,7 @@ logger.info(f"initial_args: {initial_args}")
 """
 update args from config yaml
 """
-module_name = f"options.{initial_args.config}"
+module_name = f"options.{initial_args.pnet_model_config}"
 class_name = "Args"
 
 ArgsClass = get_class(module_name, class_name)

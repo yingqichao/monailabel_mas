@@ -89,7 +89,7 @@ import importlib
 from utils.util import OrderedYaml, get_local_rank
 from monai.data import NibabelWriter
 from model_preparation.model_factory import ModelFactory
-from data_preparation.three_d_slices_factory import DataFactory
+from data_factory.three_d_slices_factory import DataFactory
 from loss_factory.slicewise_loss_factory import LossFactory
 import seg_pancreas_argparse
 from options.base_args import Args
@@ -142,7 +142,7 @@ class seg_pancreas_base():
         self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
 
         if args.metadata:
-            from metadata_preparation.diagnosis_factory import DiagnosisFactory
+            from metadata_factory.diagnosis_factory import DiagnosisFactory
             self.metadata_factory = DiagnosisFactory()
 
         ### deepspeed related variables

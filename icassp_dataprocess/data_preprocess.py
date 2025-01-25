@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from tqdm import tqdm
 import pandas as pd
 
-from data_preparation.three_d_slices_factory import get_Z_location
+from data_factory.three_d_slices_factory import get_Z_location
 
 ## max~min: 3071~-1024
 ## liquid: -10~10

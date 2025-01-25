@@ -279,7 +279,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
     
 
     @torch.no_grad()
-    def sliding_window_slicewise_infer(self, model: nn.Module, data: MetaTensor, input_aux: torch.Tensor=None):
+    def sliding_window_slicewise_infer(self, model: nn.Module, data: MetaTensor, input_aux: torch.Tensor=None, slices_roi: List[int] = None):
         # self.valid_inference_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
         model.eval()
         slices_per_inference = args.Z_size
@@ -288,19 +288,32 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         pred_main: MetaTensor = data.clone().zero_()
         pred_main.data = pred_main.data-10 ## -10 is because if the tensors are zero, after sigmoid they will become thresh
         pred_main.meta = data.meta.copy()
+        h_start = max(0,(h-args.val_spatial_size)//2)
+        w_start = max(0,(w-args.val_spatial_size)//2)
         # pred_pancreas: MetaTensor = data.clone().zero_()
-        slices_main_posneg = torch.zeros((s,1),device=data.device)
+        # slices_main_posneg = torch.zeros((s,1),device=data.device)
 
-        max_slices = s ## if we only want to infer some slices
-        begin_idx = max(0,(s-max_slices)//2)
-        end_idx = min(s, begin_idx+max_slices)
+        if slices_roi is None:
+            ## infer all slices
+            max_slices = s ## if we only want to infer some slices
+            begin_idx = max(0,(s-max_slices)//2)
+            end_idx = min(s, begin_idx+max_slices)
+        else:
+            s_begin, s_end = slices_roi
+            s_center = (s_begin+s_end)//2
+            begin_idx = s_begin-slices_stride
+            end_idx = s_end+slices_stride
+
+            begin_idx = max(0, begin_idx)
+            end_idx = min(s, end_idx)
+
 
         for i in tqdm(range(begin_idx, end_idx, 2*slices_stride)):
             start = min(i, s-slices_per_inference) #max(0, i - 2)
             end = start+slices_per_inference #min(i+slices_per_inference, s)
             
             
-            data_slices = data[:, :, :, :, start:end]
+            data_slices = data[:, :, h_start:h_start+args.val_spatial_size, w_start:w_start+args.val_spatial_size, start:end]
             input_slice = data_slices
 
             
@@ -312,13 +325,13 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             """
             Update prediction
             """
-            pred_main.data[..., start+slices_stride:end-slices_stride] = val_outputs_main[..., slices_stride:-slices_stride].detach()
+            pred_main.data[..., h_start:h_start+args.val_spatial_size, w_start:w_start+args.val_spatial_size, start+slices_stride:end-slices_stride] = val_outputs_main[..., slices_stride:-slices_stride].detach()
             del val_outputs_main
             torch.cuda.empty_cache()
         
 
         logger.info(f"[DEBUG] size of pred_main: {pred_main.shape}")
-    
+
         return pred_main #slices_main_posneg
 
 
@@ -336,20 +349,48 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         
 
     @torch.no_grad()
-    def inferer(self, data: MetaTensor, model: nn.Module=None):
+    def inferer(self, data: MetaTensor, model: nn.Module=None, new_scale: List[float] = [0.7, 0.7, 1], seg_img: torch.Tensor=None):
+        """
+        inputs:
+        data
+        seg_img: from totalsegmentator, shape would be H W S, without B and C
+        """
+        # import pdb;pdb.set_trace()
+        label_pancreas: MetaTensor = data.clone().zero_()
+        label_pancreas.meta = data.meta.copy()
+        label_pancreas.data = seg_img[None, None]
+
+        filename = data.meta['filename_or_obj']
+        from modified_monai.transforms.rand_slice_crop import rescale_nifti, get_roi
         if model is None:
             model = self.model_factory.model
 
-        b, c, orih, oriw, s = data.shape
-        # h, w = self.roi_size[0], self.roi_size[1]
+        b, c, h_unscale, w_unscale, s_unscale = data.shape
         model.eval()
-
         logger.info(f"[inferer debug before inference] {data.max()} {data.min()} {data.shape}")
 
         # (data,) = self.window_adjust(inputs=[data])
-        """
-        since UNET downsampled five times with stride 2, 2-D shape should be divisable by 32
-        """
+        self.batch_data: Batch_data = Batch_data()
+        self.batch_data.inputs.main = data
+        self.batch_data.labels.pancreas = label_pancreas
+        self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
+                          name=f"{filename}_origin.{args.img_ext}")
+
+
+        ###### rescale niftii and prepare roi from pancreas mask
+
+        affine: torch.Tensor = data.meta.get('affine', None)
+        original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
+        data = rescale_nifti(img=data, new_scale=new_scale, original_scale=original_scale, filename=filename)
+        label_pancreas = rescale_nifti(img=label_pancreas, new_scale=new_scale, original_scale=original_scale, filename=filename)
+
+        (h_min, h_max), (w_min, w_max), (s_min, s_max) = get_roi(img=label_pancreas[0])
+        h_center, w_center, s_center = (h_min+h_max)//2, (s_min+s_max)//2, (s_min+s_max)//2
+        # s_max, s_min = int((s_max*original_scale[-1])/new_scale[-1]), int((s_min*original_scale[-1])/new_scale[-1])
+
+        ###### since UNET downsampled five times with stride 2, 2-D shape should be divisable by 32
+
+        b, c, orih, oriw, s = data.shape
         newh = math.ceil(orih/32)*32
         neww = math.ceil(oriw/32)*32
         h_left, h_right = (newh-orih)//2, (newh-orih)-(newh-orih)//2
@@ -365,7 +406,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         # self.slices_main_posneg = torch.zeros((s,1),device=data.device)
         # self.slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
 
-        pred_main: MetaTensor = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
+        pred_main: MetaTensor = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None, slices_roi=(s_min, s_max))
 
         """
         redo the interpolation
@@ -379,8 +420,25 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         # pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
         # data = data[..., h_left:-h_right, w_left:-w_right, :]
 
+        """
+        for local debugging
+        """
+        # import pdb;pdb.set_trace()
+        self.batch_data: Batch_data = Batch_data()
+        self.batch_data.inputs.main = data
+        self.batch_data.outputs.main = self.post_trans(pred_main)
+        self.batch_data.labels.pancreas = label_pancreas
+        self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
+                          name=f"{filename}.{args.img_ext}")
 
-        pred_main.data = pred_main
+        """
+        redo rescaling of the niftii
+        """
+        # import pdb;pdb.set_trace()
+        pred_main = F.interpolate(pred_main, size=tuple([h_unscale, w_unscale, s_unscale]), mode='trilinear', align_corners=False)
+        # data = F.interpolate(data, size=tuple([h_unscale, w_unscale, s_unscale]), mode='trilinear', align_corners=False)
+    
+
         return pred_main[0], None
 
 
