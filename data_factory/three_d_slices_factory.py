@@ -210,6 +210,7 @@ class DataFactory():
                             get_negative = args.get_negative_sample,
                             rand_rotate=True,
                             rand_flip=True,
+                            rand_Z_flip=True,
                             rescale_niftii=True,
                         ),
                 ]

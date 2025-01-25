@@ -18,7 +18,7 @@ import warnings
 from collections.abc import Callable, Sequence
 from itertools import chain
 from math import ceil
-from typing import Any
+from typing import Any, Dict, List
 import time
 import numpy as np
 import torch
@@ -175,13 +175,14 @@ class RandSpatialCrop(Randomizable, Crop):
         get_negative: int = 0,
         rand_rotate: bool = False,
         rand_flip: bool = False,
+        rand_Z_flip: bool = False,
         visualize_all_clips: bool = False,
         rescale_niftii: bool = False,
         # crop_size: Sequence[int] | int = None
     ) -> None:
         super().__init__(lazy)
         self.output_size = output_size
-        self.gt_tumor_roi_loc = {}
+        self.gt_tumor_roi_loc: Dict[str, List[float]] = {}
         self.stride_slice = stride_slice
         ## if we have gt then we train and eval in RoI
         ## otherwise we evenly split slices into GPUs for eval
@@ -190,9 +191,10 @@ class RandSpatialCrop(Randomizable, Crop):
         self.with_slice_ids = with_slice_ids
         self.rand_rotate = rand_rotate
         self.rand_flip = rand_flip
+        self.rand_Z_flip = rand_Z_flip
         self.visualize_all_clips = visualize_all_clips
         self.rescale_niftii = rescale_niftii  
-        self.state_dict = {}   ## store the idx and occurence of method calling to see which call is pancreas mask 
+        self.state_dict: Dict[str, Dict] = {}   ## store the idx and occurence of method calling to see which call is pancreas mask 
         # self.crop_size = output_size if crop_size is None else crop_size
 
         self.image_name: str = None
@@ -229,6 +231,31 @@ class RandSpatialCrop(Randomizable, Crop):
         #         :]
 
         return img
+    
+
+    def do_random_Z_flip(self, img):
+        """
+        get rand_k
+        """
+        idx_info: dict = self.state_dict[self.image_name]
+        if 'Z_flip' in idx_info.keys():
+            ## GET
+            rand_k = idx_info['Z_flip']
+            is_rnd_setter = "GET"
+        else:
+            rand_k = np.random.random()>0.5
+            ## SET
+            idx_info['Z_flip'] = rand_k
+            is_rnd_setter = "SET"
+
+
+        if rand_k==False:
+            return img
+        
+        out = torch.flip(img, dims=[-1]) # img[..., ::-1]
+
+        return out
+
     
     def do_random_rotate(self, img: MetaTensor, key=""):
         """
@@ -539,6 +566,12 @@ class RandSpatialCrop(Randomizable, Crop):
             self.state_dict[self.image_name] = {"occurence": 0}
 
         img_list = []
+
+        """
+        if we flip the data in Z axis for augmentation
+        """
+        if self.rand_Z_flip:
+            img = self.do_random_Z_flip(img)
         
         """
         rescale nifti and store the roi of tumor mask

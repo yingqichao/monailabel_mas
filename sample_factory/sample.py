@@ -65,7 +65,7 @@ try:
     args: Args = seg_pancreas_argparse.args
     initial_args = seg_pancreas_argparse.initial_args
 except Exception as e:
-    from options.three_d.three_d_256 import Args
+    from options.three_d.three_d_448 import Args
     args = Args()
     initial_args = None
 
@@ -267,30 +267,30 @@ class Batch_data():
         get weighting of the sample and adjust pancreas mask
         """
         if label_main is not None and label_pancreas is not None:
-            intersect_rate_tumor, intersect_rate_pancreas, sum_rate_tumor, sum_rate_pancreas = calc_slicewise_intersect(label_pancreas=label_pancreas, 
-                                                                                    label_main=label_main)
-            # logger_debug.debug(f"intersect_rate_tumor: {intersect_rate_tumor}")
-            # logger_debug.debug(f"intersect_rate_pancreas: {intersect_rate_pancreas}")
-            # logger_debug.debug(f"sum_rate_tumor: {sum_rate_tumor}")
-            # logger_debug.debug(f"sum_rate_pancreas: {sum_rate_pancreas}")
-            ### normal weight
-            # slicewise_weight = torch.ones_like(intersect_rate_tumor)
-            self.slice_wt_main = 2.5*(1-intersect_rate_pancreas)*torch.ones_like(intersect_rate_tumor)
-            self.slice_wt_main = torch.where(self.slice_wt_main>2, 2*torch.ones_like(self.slice_wt_main), self.slice_wt_main)
-            self.slice_wt_main = torch.where(self.slice_wt_main<1, torch.ones_like(self.slice_wt_main), self.slice_wt_main)
-            ### tumor intersect==0, downsample
-            self.slice_wt_main = torch.where((sum_rate_tumor>self.min_tumor_size_required), self.slice_wt_main, self.hyperparam_negative*torch.ones_like(self.slice_wt_main))
+            # intersect_rate_tumor, intersect_rate_pancreas, sum_rate_tumor, sum_rate_pancreas = calc_slicewise_intersect(label_pancreas=label_pancreas, 
+            #                                                                         label_main=label_main)
+            # # logger_debug.debug(f"intersect_rate_tumor: {intersect_rate_tumor}")
+            # # logger_debug.debug(f"intersect_rate_pancreas: {intersect_rate_pancreas}")
+            # # logger_debug.debug(f"sum_rate_tumor: {sum_rate_tumor}")
+            # # logger_debug.debug(f"sum_rate_pancreas: {sum_rate_pancreas}")
+            # ### normal weight
+            # # slicewise_weight = torch.ones_like(intersect_rate_tumor)
+            # self.slice_wt_main = 2.5*(1-intersect_rate_pancreas)*torch.ones_like(intersect_rate_tumor)
+            # self.slice_wt_main = torch.where(self.slice_wt_main>2, 2*torch.ones_like(self.slice_wt_main), self.slice_wt_main)
+            # self.slice_wt_main = torch.where(self.slice_wt_main<1, torch.ones_like(self.slice_wt_main), self.slice_wt_main)
+            # ### tumor intersect==0, downsample
+            # self.slice_wt_main = torch.where((sum_rate_tumor>self.min_tumor_size_required), self.slice_wt_main, self.hyperparam_negative*torch.ones_like(self.slice_wt_main))
             
-            # logger_debug.debug(f"slice_wt_main: {self.slice_wt_main}")
-            ### rescale back to 1 (not recommended)
-            # self.slice_wt_main = self.slice_wt_main / self.slice_wt_main.sum() * self.slice_wt_main.shape[-1]
+            # # logger_debug.debug(f"slice_wt_main: {self.slice_wt_main}")
+            # ### rescale back to 1 (not recommended)
+            # # self.slice_wt_main = self.slice_wt_main / self.slice_wt_main.sum() * self.slice_wt_main.shape[-1]
 
-            self.slice_wt_pancreas = torch.ones_like(intersect_rate_tumor)
-            self.slice_wt_pancreas = torch.where((sum_rate_pancreas>self.min_tumor_size_required), self.slice_wt_pancreas, self.hyperparam_negative*torch.ones_like(self.slice_wt_pancreas))
+            # self.slice_wt_pancreas = torch.ones_like(intersect_rate_tumor)
+            # self.slice_wt_pancreas = torch.where((sum_rate_pancreas>self.min_tumor_size_required), self.slice_wt_pancreas, self.hyperparam_negative*torch.ones_like(self.slice_wt_pancreas))
 
-            # logger_debug.debug(f"slice_wt_pancreas: {self.slice_wt_pancreas}")
-            ### rescale back to 1 (not recommended)
-            # self.slice_wt_pancreas = self.slice_wt_pancreas / self.slice_wt_pancreas.sum() * self.slice_wt_pancreas.shape[-1]
+            # # logger_debug.debug(f"slice_wt_pancreas: {self.slice_wt_pancreas}")
+            # ### rescale back to 1 (not recommended)
+            # # self.slice_wt_pancreas = self.slice_wt_pancreas / self.slice_wt_pancreas.sum() * self.slice_wt_pancreas.shape[-1]
 
             #### add tumor to pancreas
             label_pancreas = torch.where((label_pancreas==0)&(label_main>0), label_main, label_pancreas)

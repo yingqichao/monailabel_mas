@@ -4,11 +4,11 @@ class Args:
     general
     """
     mode: str = "3d"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_3d_default_3d_448_forcesave_9.pth"                           ## checkpoint name
+    pretrain: str = None #"best_3d_default_3d_448_forcesave_9.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "3d_448"                  ## signature for experiment
     dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
-    strict_load: bool = False
+    strict_load: bool = True
     """
     workflow related
     """
@@ -48,13 +48,13 @@ class Args:
     model validation setting (e.g., input shape, etc.)
     """      
 
-    val_interval:int = 5
+    val_interval:int = 2
     val_epoch_thresh: int = -1
     val_spatial_size: int = 448
     """
     model testing setting (e.g., input shape, etc.)
     """   
-
+    test_interval:int = 2
     test_metric_thresh: float = 0.5
 
     """
@@ -74,3 +74,10 @@ class Args:
     """
     img_ext: str = "png"                         ## image format extention for logging images
     
+
+    """
+    below are definitions for constants (to avoid mis-spelling!)
+    """
+    EVAL = "eval"
+    TRAIN = "train"
+    TEST = "test"
