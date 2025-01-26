@@ -591,7 +591,7 @@ class seg_pancreas_base():
             assert isinstance(self.batch_data.outputs.main, MetaTensor), "in order to save nifti, self.batch_data.outputs.main must be MetaTensor!"
             self.save_result_niftii(metatensor=self.batch_data.outputs.main, log_image_dir=log_image_dir)
         
-        batch_data.permute_2d(slice_limit=500)
+        batch_data.permute_2d(slice_limit=None)
 
         if isinstance(idx, str) or idx % interval == 0:
             # import pdb;pdb.set_trace()

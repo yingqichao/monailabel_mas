@@ -94,6 +94,7 @@ def permute_2d(inputs: list, slice_limit: int=None):
         b, c, orih, oriw, s = inputs[idx].shape
         if slice_limit is not None:
             begin_idx = (s-slice_limit)//2
+            begin_idx = max(0, begin_idx)
             end_idx = begin_idx + slice_limit
             inputs[idx] = inputs[idx][..., begin_idx: end_idx]
             b, c, orih, oriw, s = inputs[idx].shape

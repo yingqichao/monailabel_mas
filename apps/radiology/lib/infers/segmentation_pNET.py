@@ -156,6 +156,27 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
             # RandSpatialCrop((self.roi_size[0], self.roi_size[1], 1), random_size=False),
         ]
     
+    def pre_transforms_mask(self, data=None) -> Sequence[Callable]:
+        # from modified_monai.transforms.rand_slice_crop import (
+        #     RandSpatialCrop
+        # )
+
+        return [
+            LoadImaged(keys="image", reader=NibabelReader),
+            EnsureTyped(keys="image", device=data.get("device") if data else None),
+            EnsureChannelFirstd(keys="image"),
+            # Orientationd(keys="image", axcodes="RAS"),    ## why this should be commented ???
+            # Spacingd(keys="image", pixdim=self.target_spacing, allow_missing_keys=True),
+            # ScaleIntensityRanged(keys="image", a_min=-75, a_max=175, b_min=0.0, b_max=1.0, clip=True),
+            # ScaleIntensityd(keys="image", minv=-1.0, maxv=1.0),
+            # RandSpatialCrop(
+            #             output_size=(self.val_spatial_size, self.val_spatial_size, self.Z_size), 
+            #             crop_size=(self.val_crop_size, self.val_crop_size, self.Z_size), 
+            #             slice_dict=None, 
+            #         ),
+            # RandSpatialCrop((self.roi_size[0], self.roi_size[1], 1), random_size=False),
+        ]
+    
 
     def inverse_transforms(self, data=None):
         return []
@@ -171,12 +192,12 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         ]
 
 
-    def inferer(self, data: MetaTensor=None, seg_img: torch.Tensor=None) -> Inferer:
-        pred = seg_pancreas_2p5d_pe.inferer(self, data=data, seg_img=seg_img)
+    def inferer(self, data: MetaTensor=None, labels_main: MetaTensor=None, seg_img: torch.Tensor=None) -> Inferer:
+        pred = seg_pancreas_2p5d_pe.inferer(self, data=data, labels_main=labels_main, seg_img=seg_img)
         return pred
     
 
-    def run_inferer(self, data: Dict[str, Any], convert_to_batch=True, device="cuda", seg_img=None):
+    def run_inferer(self, data: Dict[str, Any], label_data: Dict[str, Any]=None, convert_to_batch=True, device="cuda", seg_img=None):
         """
         Run Inferer over pre-processed Data.  Derive this logic to customize the normal behavior.
         In some cases, you want to implement your own for running chained inferers over pre-processed data
@@ -198,10 +219,17 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         inputs = inputs[None] if convert_to_batch else inputs
         inputs = inputs.to(torch.device(device))
 
+        labels_main = None
+        if label_data is not None:
+            labels_main = label_data[self.input_key]
+            labels_main = labels_main if torch.is_tensor(labels_main) else torch.from_numpy(labels_main)
+            labels_main = labels_main[None] if convert_to_batch else labels_main
+            labels_main = labels_main.to(torch.device(device))
+
         with torch.no_grad():
             # need to be without batch dim
             print(f"[lib.infers.SegmentationPNET] shape of input: {inputs.shape} {type(inputs)}")
-            outputs, aux_outputs = self.inferer(data=inputs, seg_img=seg_img)
+            outputs, aux_outputs = self.inferer(data=inputs, labels_main=labels_main, seg_img=seg_img)
 
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
@@ -309,48 +337,60 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         # print(f"[lib.infers.SegmentationPNET] BEFORE PRE-PROCESS: shape/min/max/dtype : {data['image'].shape} {data['image'].min()} {data['image'].max()} {data['image'].dtype}")
         start = time.time()
         print("------------------------------------------ running pre transform ------------------------------------")
+        # import pdb;pdb.set_trace()
+        #### check if we can get the GT for debugging
+        label_data = copy.deepcopy(data)
+        mask_path_list = label_data["image"].split("/")
+        mask_path_list[-2] = "Mask_A"
+        label_data["image"] = "/".join(mask_path_list)
+        if os.path.exists(label_data["image"]):
+            logger.info(f"[lib.infers.SegmentationPNET] we found the GT of {data['image']} as {label_data['image']}. loading it for debugging...")
+            pre_transforms = self.pre_transforms_mask(label_data)
+            label_data = self.run_pre_transforms(label_data, pre_transforms)
+        else:
+            logger.info(f"[lib.infers.SegmentationPNET] we did not find the GT of {data['image']}...")
+            label_data = None
+
+        #### prepare image data
         pre_transforms = self.pre_transforms(data)
         data = self.run_pre_transforms(data, pre_transforms)
 
+        
+        # inputs: MetaTensor = data[self.input_key]
+        # inputs = inputs if torch.is_tensor(inputs) else torch.from_numpy(inputs)
+        # inputs = inputs[None].to(torch.device(device))
+        # self.batch_data: Batch_data = Batch_data()
+        # self.batch_data.inputs.main = inputs
+        # filename = inputs.meta['filename_or_obj']
+        # self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
+        #                   name=f"{filename}_pretransform.{args.img_ext}")
+
         # import pdb;pdb.set_trace()
-        inputs: MetaTensor = data[self.input_key]
-        inputs = inputs if torch.is_tensor(inputs) else torch.from_numpy(inputs)
-        inputs = inputs[None].to(torch.device(device))
-        filename = inputs.meta['filename_or_obj']
-        self.batch_data: Batch_data = Batch_data()
-        self.batch_data.inputs.main = inputs
-        # self.batch_data.window_adjust()
-        self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
-                          name=f"{filename}_pretransform.{args.img_ext}")
-
-
-        print(f"data keys: {data.keys()}")
-        for k, v in data.items():
-            print(f"key: {k}, v: {type(v)}")
-        print(f"[lib.infers.SegmentationPNET] AFTER PRE-PROCESS: shape/min/max/dtype : {data['image'].shape} {data['image'].min()} {data['image'].max()} {data['image'].dtype}")
+        # print(f"data keys: {data.keys()}")
+        # for k, v in data.items():
+        #     print(f"key: {k}, v: {type(v)}")
+        # print(f"[lib.infers.SegmentationPNET] AFTER PRE-PROCESS: shape/min/max/dtype : {data['image'].shape} {data['image'].min()} {data['image'].max()} {data['image'].dtype}")
         
         if callback_run_pre_transforms:
             data = callback_run_pre_transforms(data)
         latency_pre = time.time() - start
         
-        logger.info("\n\n------------------------------------------ data2 print ------------------------------------")
-        logger.info(f"data keys: {data.keys()}")
-        # logger.info(f"data key&value: {data}")
-        logger.info("\n------------------------------------------ end of data2 ------------------------------------\n\n")
+        # logger.info("\n\n------------------------------------------ data2 print ------------------------------------")
+        # logger.info(f"data keys: {data.keys()}")
+        # # logger.info(f"data key&value: {data}")
+        # logger.info("\n------------------------------------------ end of data2 ------------------------------------\n\n")
 
         start = time.time()
         print("------------------------------------------ running inference ------------------------------------")
         seg_img = self.thread.join()
         pancreas_from_totalseg = torch.from_numpy(seg_img).to(device=device)
-        print(f"pancreas_from_totalseg: {type(pancreas_from_totalseg)}, type:{type(pancreas_from_totalseg)}")
-    
         
         slices_main_posneg, slices_pancreas_posneg = None, None
 
         if self.type == InferType.DETECTION:
             data = self.run_detector(data, device=device)
         else:
-            data, aux_outputs = self.run_inferer(data, device=device, seg_img=pancreas_from_totalseg) ## do not affect tumor pred. Otherwise, set thread=self.thread
+            data, aux_outputs = self.run_inferer(data, label_data, device=device, seg_img=pancreas_from_totalseg) ## do not affect tumor pred. Otherwise, set thread=self.thread
             if aux_outputs is not None:
                 pancreas_from_totalseg, slices_main_posneg, slices_pancreas_posneg = aux_outputs
 
@@ -360,9 +400,9 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
             data = callback_run_inferer(data)
         latency_inferer = time.time() - start
 
-        logger.info("\n\n------------------------------------------ data3 print ------------------------------------")
-        print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/dtype : {data['pred'].shape} {data['pred'].dtype}")
-        logger.info("\n------------------------------------------ end of data3 ------------------------------------\n\n")
+        # logger.info("\n\n------------------------------------------ data3 print ------------------------------------")
+        # print(f"[lib.infers.SegmentationPNET] INFERENCE: shape/dtype : {data['pred'].shape} {data['pred'].dtype}")
+        # logger.info("\n------------------------------------------ end of data3 ------------------------------------\n\n")
 
         start = time.time()
         # data = self.run_invert_transforms(data, pre_transforms, self.inverse_transforms(data))
@@ -374,10 +414,10 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         print("------------------------------------------ running post transform ------------------------------------")
         data = self.run_post_transforms(data, self.post_transforms(data))
         
-        logger.info("\n\n------------------------------------------ data*** print ------------------------------------")
-        logger.info(f"data keys: {data.keys()}")
-        # logger.info(f"data key&value: {data}")
-        logger.info("\n------------------------------------------ end of data*** ------------------------------------\n\n")
+        # logger.info("\n\n------------------------------------------ data*** print ------------------------------------")
+        # logger.info(f"data keys: {data.keys()}")
+        # # logger.info(f"data key&value: {data}")
+        # logger.info("\n------------------------------------------ end of data*** ------------------------------------\n\n")
         
         if callback_run_post_transforms:
             data = callback_run_post_transforms(data)
@@ -390,10 +430,10 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         
         latency_post = time.time() - start
         
-        logger.info("\n\n------------------------------------------ data4 print ------------------------------------")
-        logger.info(f"data keys: {data.keys()}")
-        # logger.info(f"data key&value: {data}")
-        logger.info("\n------------------------------------------ end of data4 ------------------------------------\n\n")
+        # logger.info("\n\n------------------------------------------ data4 print ------------------------------------")
+        # logger.info(f"data keys: {data.keys()}")
+        # # logger.info(f"data key&value: {data}")
+        # logger.info("\n------------------------------------------ end of data4 ------------------------------------\n\n")
         
         if data['pred'].dim()<4:
             ## reserve the first channel for different classes.
