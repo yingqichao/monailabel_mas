@@ -306,12 +306,17 @@ class Batch_data():
         this part of logic is hard to be automatic! 
         please modify it by hand every time you change dataloader!
         e.g., after changing get_negative_sample, with_slice_ids, etc.
+
+        MAX CASE: img generates (img, neg), mask generated (mask, idx, mask_neg, neg_idx), mask_p generates (mask_p, mask_neg_p)
         """
-        # if len(batch_data)==8: # img generates (img, neg), mask generated (mask, idx, mask_neg, neg_idx), mask_p generates (mask_p, mask_neg_p)
+        # if len(batch_data)==8: 
         #     self.inputs.main, self.inputs.negative, self.labels.main, self.labels.main_idx, self.labels.negative, self.labels.negative_idx, self.labels.pancreas, self.labels.negative_pancreas = batch_data
         # import pdb;pdb.set_trace()
-        if with_gt: # img generates (img, neg), mask generated (mask, idx, mask_neg, neg_idx), mask_p generates (mask_p, mask_neg_p)
-            self.inputs.main, self.labels.main, self.labels.pancreas = batch_data
+        if with_gt: 
+            if args.get_negative_sample>0:
+                self.inputs.main, self.inputs.negative, self.labels.main, self.labels.negative, self.labels.pancreas, self.labels.negative_pancreas = batch_data
+            else:
+                self.inputs.main, self.labels.main, self.labels.pancreas = batch_data
         else:
             self.inputs.main, self.labels.pancreas = batch_data
 

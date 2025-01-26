@@ -55,13 +55,29 @@ class LossFactory():
 
 
     def classificate_positive_negative_slices(self, loss: torch.Tensor, info: str, output_classification: MetaTensor, labels: MetaTensor, hyperparam=0.1,
-                                              slices=None):
-        indices_main = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+                                              slices: slice=None):
+        """
+        Calculate slice-wise binary classification loss (whether the slice contain pnet)
+
+        inputs:
+         - loss: previous loss aggregated
+         - info: information aggregated
+         - output_classification: predictions, raw digits
+         - labels: label for pnet
+         - labels_pancreas: label for pancreas
+         - slices: range of slices to calculate loss
         
-        ## downsample slices if needed
+         outputs:
+         - loss: updated loss
+         - info: updated info
+
+        """
+        ## only perform loss calculation on center slices if needed
         if slices is not None:
             output_classification = output_classification[slices]
-            indices_main = indices_main[slices]
+            labels = labels[slices]
+
+        indices_main = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
 
         class_labels = indices_main[..., None].float()
         loss_class: torch.Tensor = self.class_loss(output_classification, class_labels)
@@ -74,51 +90,83 @@ class LossFactory():
 
     def slicewise_segment(self, loss: torch.Tensor, info: str, outputs: MetaTensor, labels: MetaTensor, labels_pancreas: MetaTensor=None,
                                 signature="main", hyperparam=1., loss_fn=None, slicewise_weight=None,
-                                slices=None):
-        ## downsample slices if needed
+                                slices: slice=None):
+        """
+        Calculate slice-wise seg loss based on improved focal loss, dce loss (and bce loss)
+
+        inputs:
+         - loss: previous loss aggregated
+         - info: information aggregated
+         - outputs: predictions, should be pre-sigmoid !!
+         - labels: label for pnet
+         - labels_pancreas: label for pancreas
+         - signature: used for determining using what combinations of lossed
+         - loss_fn: (deprecated, removed in future versions)
+         - slicewise_weight: weights of each slice
+         - slices: range of slices to calculate loss
+        
+         outputs:
+         - loss: updated loss
+         - info: updated info
+
+        """
+        ## only perform loss calculation on center slices if needed
         if slices is not None:
             outputs = outputs[..., slices]
             labels = labels[..., slices]
+            labels_pancreas = labels_pancreas[..., slices]
             if slicewise_weight is not None:
                 slicewise_weight = slicewise_weight[slices]
 
-        # indices = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+        slices_sum = outputs.shape[-1]
+
         indices_pancreas = torch.sum(labels, dim=tuple(range(labels_pancreas.dim()-1)))>args.min_tumor_size_required
-        # labels_metric = labels #labels[..., indices]
-        # outputs_metric = outputs #outputs[..., indices]
         
         loss_seg: torch.Tensor = 0
         ## per slice weighting
-        min_required_slice = 10
+        min_required_slice = slices_sum//2
         valid_slice = 0
-        for i in range(outputs.shape[-1]):
+        for i in range(slices_sum):
             slice_w = slicewise_weight[i] if slicewise_weight is not None else 1
             if indices_pancreas[i]:
-                ## if we disable dice
                 loss_seg += 1*self.seg_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
-                if signature=="main":
+                # if signature=="main":
                     ## additional bce loss within pancreas region to encourage correct pnet prediction
-                    loss_seg += self.focal_masked_loss(outputs[..., i:i+1], labels[..., i:i+1], weight=labels_pancreas[..., i:i+1])*slice_w
+            loss_seg += self.focal_masked_loss(outputs[..., i:i+1], labels[..., i:i+1], weight=labels_pancreas[..., i:i+1])*slice_w
 
-                valid_slice += 1
-            else:
-                if valid_slice<min_required_slice:
-                    loss_seg += args.hyperparam_negative*self.bce_with_logit_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
-                    valid_slice += 1
-        # logger_debug.debug(f"total seg loss: {loss_seg}")
-        loss_seg /= (valid_slice+1e-6) #indices.sum() #outputs.shape[-1]
+            valid_slice += 1
+            # else:
+            #     if valid_slice<min_required_slice:
+            #         loss_seg += args.hyperparam_negative*self.bce_with_logit_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
+            #         valid_slice += 1
+
+        loss_seg /= (valid_slice+1e-6)
         loss_seg += hyperparam*loss_seg
 
         ### aggregate to total loss
         loss += loss_seg
         info += f",    {signature}: {loss_seg.item():.4f}"
-        # if signature=="main":
-        #     info += f",    pos_main: {indices.sum().item():.1f}"
+
         return loss, info
     
 
     @torch.enable_grad()
     def index_l1_prediction(self, loss: torch.Tensor, info: str, outputs_idx: MetaTensor, labels_idx: torch.Tensor):
+        """
+        Calculate L1 loss of index prediction
+
+        inputs:
+         - loss: previous loss aggregated
+         - info: information aggregated
+         - outputs_idx: predictions, should be pre-sigmoid !!
+         - labels: label for pnet
+         - labels_idx: label for pancreas
+        
+         outputs:
+         - loss: updated loss
+         - info: updated info
+
+        """
         outputs_idx = F.sigmoid(outputs_idx)
         l1_loss: torch.Tensor = self.l1_loss(outputs_idx, labels_idx)
         loss += l1_loss

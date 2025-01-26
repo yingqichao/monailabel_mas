@@ -6,7 +6,7 @@ class Args:
     mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
     pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth" #"best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
-    signature: str = "2p5d_448_with_flip"                  ## signature for experiment
+    signature: str = "2p5d_448_with_neg"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     strict_load: bool = True
     """
@@ -33,7 +33,7 @@ class Args:
     """
     data loader setting
     """
-    get_negative_sample: int = 0
+    get_negative_sample: int = 1
     with_slice_ids: bool = False
     absolute_reshape: bool = False
     downscale_2d: bool = False

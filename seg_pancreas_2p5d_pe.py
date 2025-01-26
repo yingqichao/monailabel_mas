@@ -210,7 +210,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         info_prefix = ["++", "--"]
         hyperparams = [1, 1]
 
-        num_samples = 1 #2 if self.global_training_step % 5 == 4 else 1
+        num_samples = 2 if (args.get_negative_sample>0 and (self.global_training_step % 4 == 3)) else 1
         
         for idx in range(num_samples):
             """
@@ -486,7 +486,6 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             loss: torch.Tensor = 0
             info += f"main_gt:{100*gt_main_mean.item():.5f}/{100*pred_main_mean.item():.5f}" #, panc_gt:{100*gt_pancreas_mean.item():.5f}/{100*pred_pancreas_mean.item():.5f}"
 
-            ## filter out zero masks (use 2d metric)
             """
             segmenting PNET loss (containing classify pos and neg)
             """
@@ -505,13 +504,9 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
            
 
             loss *= hyperparam
-
-        
-            # loss.backward()#retain_graph=True)
         
 
         loss_aggregate += loss
-        # import pdb;pdb.set_trace()
         if args.enable_deepspeed:
             self.model_factory.model.backward(loss_aggregate)
         else:
