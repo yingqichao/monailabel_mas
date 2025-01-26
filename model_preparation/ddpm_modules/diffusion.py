@@ -277,7 +277,7 @@ class GaussianDiffusion(nn.Module):
 
     def p_losses(self, x_in, noise=None):
         x_start = x_in['HR']
-        [b, c, h, w] = x_start.shape
+        [b, c, h, w, s] = x_start.shape
         t = torch.randint(0, self.num_timesteps, (b,),
                           device=x_start.device).long()
 
@@ -291,7 +291,7 @@ class GaussianDiffusion(nn.Module):
                 torch.cat([x_in['SR'], x_noisy], dim=1), t)
         loss = self.loss_func(noise, x_recon)
 
-        return loss
+        return loss, noise, x_recon, t
 
     def forward(self, x, *args, **kwargs):
         return self.p_losses(x, *args, **kwargs)

@@ -4,7 +4,7 @@ class Args:
     general
     """
     mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #"best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
+    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth" #"best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_with_flip"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
@@ -35,6 +35,9 @@ class Args:
     """
     get_negative_sample: int = 0
     with_slice_ids: bool = False
+    absolute_reshape: bool = False
+    downscale_2d: bool = False
+    rand_Z_flip: bool = False
     """
     model training setting (e.g., input shape, etc.)
     """

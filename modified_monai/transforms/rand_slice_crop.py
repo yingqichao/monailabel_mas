@@ -178,6 +178,8 @@ class RandSpatialCrop(Randomizable, Crop):
         rand_Z_flip: bool = False,
         visualize_all_clips: bool = False,
         rescale_niftii: bool = False,
+        new_scale: List[float] = [0.7, 0.7, 1],
+        downscale_2d: bool = False,
         # crop_size: Sequence[int] | int = None
     ) -> None:
         super().__init__(lazy)
@@ -199,6 +201,8 @@ class RandSpatialCrop(Randomizable, Crop):
 
         self.image_name: str = None
         self.image_full_name: str = None
+        self.new_scale = new_scale
+        self.downscale_2d = downscale_2d
 
 
     def pad(self, img: MetaTensor):
@@ -426,24 +430,31 @@ class RandSpatialCrop(Randomizable, Crop):
         return rnd_begin
     
 
-    def do_rescale_niftii(self, img: MetaTensor, new_scale = [0.7, 0.7, 1]): #, new_scale_min=[0.67, 0.67, 0.67], new_scale_max=[1., 1., 1.]):
+    def do_rescale_niftii(self, img: MetaTensor): #, new_scale_min=[0.67, 0.67, 0.67], new_scale_max=[1., 1., 1.]):
         """
         get rand_k. default scale_factors=[0.75, 0.75, 1.]
         """
         idx_info: dict = self.state_dict[self.image_name]
-        # if 'rescale_niftii' in idx_info.keys():
-        #     ## GET
-        #     new_scale = idx_info['rescale_niftii']
-        #     is_rnd_setter = "GET"
-        # else:
-        #     new_scale = [1., 1., 1.]
-        #     new_scale[0] = new_scale_min[0]+(new_scale_max[0]-new_scale_min[0])*np.random.rand()
-        #     new_scale[1] = new_scale[0]
-        #     new_scale[2] = new_scale_min[2]+(new_scale_max[2]-new_scale_min[2])*np.random.rand()
-        #     ## SET
-        #     idx_info['rescale_niftii'] = new_scale
-        #     is_rnd_setter = "SET"
-        
+        if 'rescale_niftii' in idx_info.keys():
+            ## GET
+            new_scale = idx_info['rescale_niftii']
+            is_rnd_setter = "GET"
+        else:
+            new_scale = self.new_scale
+            # new_scale[0] = new_scale_min[0]+(new_scale_max[0]-new_scale_min[0])*np.random.rand()
+            # new_scale[1] = new_scale[0]
+            # new_scale[2] = new_scale_min[2]+(new_scale_max[2]-new_scale_min[2])*np.random.rand()
+            ## SET
+            if not self.downscale_2d:
+                idx_info['rescale_niftii'] = self.new_scale 
+            else:
+                idx_info['rescale_niftii'] = [self.new_scale[0]*2, self.new_scale[1]*2, self.new_scale[2]]
+            is_rnd_setter = "SET"
+            new_scale = idx_info['rescale_niftii']
+
+        img_size = img.peek_pending_shape()
+        affine: torch.Tensor = img.meta.get('affine', None)
+        original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
         img = rescale_nifti(img=img[None], new_scale=new_scale, filename=self.image_full_name)
         
         img.data = img.data[0]
@@ -572,6 +583,7 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         if self.rand_Z_flip:
             img = self.do_random_Z_flip(img)
+
         
         """
         rescale nifti and store the roi of tumor mask

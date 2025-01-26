@@ -4,7 +4,7 @@ class Args:
     general
     """
     mode: str = "2d"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_2d_default_2d_448_forcesave_9.pth"                           ## checkpoint name
+    pretrain: str = None #"best_2d_default_2d_448_forcesave_9.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2d_448"                  ## signature for experiment
     dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
@@ -35,6 +35,9 @@ class Args:
     """
     get_negative_sample: int = 0
     with_slice_ids: bool = False
+    absolute_reshape: bool = False
+    downscale_2d: bool = False
+    rand_Z_flip: bool = False
     """
     model training setting (e.g., input shape, etc.)
     """
@@ -48,13 +51,13 @@ class Args:
     model validation setting (e.g., input shape, etc.)
     """      
 
-    val_interval:int = 5
+    val_interval:int = 2
     val_epoch_thresh: int = -1
     val_spatial_size: int = 448
     """
     model testing setting (e.g., input shape, etc.)
     """   
-
+    test_interval:int = 2
     test_metric_thresh: float = 0.5
 
     """

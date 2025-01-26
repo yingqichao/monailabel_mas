@@ -124,8 +124,8 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         """
         valid slices are only the 1/3 slices in the middle of each inference
         """
-        self.valid_inference_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
-
+        self.valid_inference_slices = slice(args.Z_size//3, args.Z_size-args.Z_size//3, 1)
+        # self.slices_stride = args.Z_size//3
     
     def get_pytorch_model(self):
         from modified_monai.nets.Unet import UNet
@@ -283,32 +283,33 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         # self.valid_inference_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
         model.eval()
         slices_per_inference = args.Z_size
-        slices_stride = slices_per_inference//4
+        slices_stride = args.Z_size//3                                                               ## KEEP IT FIXED. only inference center 1/3
         b, c, h, w, s = data.shape
         pred_main: MetaTensor = data.clone().zero_()
-        pred_main.data = pred_main.data-10 ## -10 is because if the tensors are zero, after sigmoid they will become thresh
+        pred_main.data = pred_main.data-10                                                           ## -10 is because if the tensors are zero, after sigmoid they will become thresh
         pred_main.meta = data.meta.copy()
         h_start = max(0,(h-args.val_spatial_size)//2)
         w_start = max(0,(w-args.val_spatial_size)//2)
         # pred_pancreas: MetaTensor = data.clone().zero_()
         # slices_main_posneg = torch.zeros((s,1),device=data.device)
 
-        if slices_roi is None:
-            ## infer all slices
-            max_slices = s ## if we only want to infer some slices
-            begin_idx = max(0,(s-max_slices)//2)
-            end_idx = min(s, begin_idx+max_slices)
-        else:
-            s_begin, s_end = slices_roi
-            s_center = (s_begin+s_end)//2
-            begin_idx = s_begin-slices_stride
-            end_idx = s_end+slices_stride
+        ####### for now we infer all slices. because pancreas pred may have OOD
+        # if slices_roi is None:
+        ## infer all slices
+        max_slices = s ## if we only want to infer some slices
+        begin_idx = max(0,(s-max_slices)//2)
+        end_idx = min(s, begin_idx+max_slices)
+        # else:
+        #     s_begin, s_end = slices_roi
+        #     s_center = (s_begin+s_end)//2
+        #     begin_idx = s_begin-slices_stride
+        #     end_idx = s_end+slices_stride
 
-            begin_idx = max(0, begin_idx)
-            end_idx = min(s, end_idx)
+        #     begin_idx = max(0, begin_idx)
+        #     end_idx = min(s, end_idx)
 
 
-        for i in tqdm(range(begin_idx, end_idx, 2*slices_stride)):
+        for i in tqdm(range(begin_idx, end_idx, slices_stride)):
             start = min(i, s-slices_per_inference) #max(0, i - 2)
             end = start+slices_per_inference #min(i+slices_per_inference, s)
             
@@ -318,7 +319,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
             
             # Forward pass
-            val_outputs, aux_outputs = model(input_slice, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
+            val_outputs, aux_outputs = model(input_slice, predict_targets={"main"}) 
             val_outputs_main: torch.Tensor = val_outputs["main"]
           
             

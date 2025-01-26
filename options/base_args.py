@@ -37,6 +37,8 @@ class Args:
     get_negative_sample: int = 0
     with_slice_ids: bool = False
     absolute_reshape: bool = False
+    downscale_2d: bool = False
+    rand_Z_flip: bool = False
     """
     model training setting (e.g., input shape, etc.)
     """
