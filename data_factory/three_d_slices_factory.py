@@ -155,14 +155,20 @@ class DataFactory():
         # images_train, images_val, segs_train, segs_val = images[:split_index], images[split_index:], segs[:split_index], segs[split_index:]
         # ## pancreas mask
         segs_pancreas = [os.path.join(self.mask_pancreas_dir, filename) for filename in filenames]
+        assert len(segs_pancreas)==len(segs), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
         # segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
         images_train, images_val, segs_train, segs_val = [], [], [], []
         segs_pancreas_train, segs_pancreas_val = [], []
         kpi_dataset = {
             # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
-            "428A", "432A", "433A", "434A", "436A", "437A", "439A", "442A", "444A",
-            "447A", "450A", "451A", "453A", "455A", "457A", "459A", "460A", "462A",
-            "464A", "465A", "467A", "468A", "469A"
+            "428A.nii.gz", "432A.nii.gz", "433A.nii.gz", 
+            "434A.nii.gz", "436A.nii.gz", "437A.nii.gz", 
+            "439A.nii.gz", "442A.nii.gz", "444A.nii.gz",
+            "447A.nii.gz", "450A.nii.gz", "451A.nii.gz", 
+            "453A.nii.gz", "455A.nii.gz", "457A.nii.gz", 
+            "459A.nii.gz", "460A.nii.gz", "462A.nii.gz",
+            "464A.nii.gz", "465A.nii.gz", "467A.nii.gz", 
+            "468A.nii.gz", "469A.nii.gz",
         }
         for filename in filenames:
             if filename in kpi_dataset:
@@ -174,8 +180,18 @@ class DataFactory():
                 segs_train.append(os.path.join(self.mask_dir, filename))
                 segs_pancreas_train.append(os.path.join(self.mask_pancreas_dir, filename))
 
+        kpi_dataset_val = {
+            # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
+            "122_A2_0.nii.gz", "129_A2_0.nii.gz", "173_A2_0.nii.gz", "197_A2_0.nii.gz", "214_A2_0.nii.gz",
+            "123_A2_0.nii.gz", "144_A2_0.nii.gz", "174_A2_0.nii.gz", "201_A2_0.nii.gz", "215_A2_0.nii.gz",
+            "124_A2_0.nii.gz", "160_A2_0.nii.gz", "182_A2_0.nii.gz", "203_A2_0.nii.gz", "218_A2_0.nii.gz",
+            "128_A2_0.nii.gz", "166_A2_0.nii.gz", "195_A2_0.nii.gz", "207_A2_0.nii.gz", "223_A2_0.nii.gz",
+        }
+        for filename in kpi_dataset_val:
+            images_val.append(os.path.join(args.dataset_basedir, "datasets/207file/images_A2", filename))
+            segs_val.append(os.path.join(args.dataset_basedir, "datasets/207_mask_part", filename))
+            segs_pancreas_val.append(os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation", filename))
 
-        assert len(segs_pancreas)==len(segs), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
         
         ## support a list of seg as masks: pancreas, tumor, etc.
         segs_train_list, segs_val_list = [], []
