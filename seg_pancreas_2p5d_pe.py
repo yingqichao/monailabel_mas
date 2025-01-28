@@ -210,8 +210,10 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         info_prefix = ["++", "--"]
         hyperparams = [1, 1]
 
-        num_samples = 2 if (args.get_negative_sample>0 and (self.global_training_step % 4 == 3)) else 1
-        
+        num_samples = 2 if (args.get_negative_sample>0 and (self.global_training_step % 3 == 2)) else 1
+        if num_samples>1:
+            logger.info(f"RANK {get_local_rank()} training with negative sample in this iteration ... ")
+
         for idx in range(num_samples):
             """
             input image and zero, predict pancreas
@@ -221,6 +223,8 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                 labels_idx_list=None, labels_pancreas_idx_list=None, 
                 info="", hyperparam=1, 
                 slicewise_weight_main=None, slicewise_weight_pancreas=None
+            NOTE:
+                each one pass we will backward the loss. so do not aggregate the losses !!!
             """
             loss_aggregate, info, outputs_main, outputs_pancreas = self.one_pass(
                                                 inputs_list=[input_images[idx], None],
@@ -453,8 +457,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                  labels_list: List[MetaTensor], labels_pancreas_list: List[MetaTensor], 
                  labels_idx_list: List[MetaTensor]=None, labels_pancreas_idx_list: List[MetaTensor]=None, 
                  info: str="", hyperparam=1, 
-                 slicewise_weight_main: List[MetaTensor]=None, slicewise_weight_pancreas: List[MetaTensor]=None,
-                 loss_aggregate: torch.Tensor=0):
+                 slicewise_weight_main: List[MetaTensor]=None, slicewise_weight_pancreas: List[MetaTensor]=None):
         # self.model_factory.model.train()
         ## training speed debug
         with autocast(device_type='cuda', dtype=self.float_type):
@@ -506,7 +509,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             loss *= hyperparam
         
 
-        loss_aggregate += loss
+        loss_aggregate: torch.Tensor = loss
         if args.enable_deepspeed:
             self.model_factory.model.backward(loss_aggregate)
         else:

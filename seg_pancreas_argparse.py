@@ -7,14 +7,16 @@ import sys
 import torch
 from utils.util import get_local_rank
 from argparse import Namespace
+from options.base_args import Args
 
 def get_class(module_name, class_name):
     module = importlib.import_module(module_name)
     return getattr(module, class_name)
 
-def setup_logger(debug_logger=False):
+def setup_logger(debug_logger=False, args: Args=None):
+    logger_debug_filename = f"{args.mode}_{args.signature}.log"
     if debug_logger:
-        filepath = os.path.join(os.getcwd(), 'debug.log')
+        filepath = os.path.join(os.getcwd(), logger_debug_filename)
     else:
         filepath = '/dev/null'
     # Create formatters
@@ -39,16 +41,15 @@ def setup_logger(debug_logger=False):
 
     return logger_main, logger_debug
 
-logger, logger_debug = setup_logger(debug_logger=True)
 device = torch.device(f"cuda:{get_local_rank()}")
 
     # Arguments were provided
 parser = argparse.ArgumentParser()
 parser.add_argument('--local_rank', type=int, default=-1)
 parser.add_argument('--pnet_model_config', type=str, default="two_p5d.two_p5d_pe_448_eval")
+# parser.add_argument('--logger_debug', type=str, default="debug.log")
 parser = deepspeed.add_config_arguments(parser)
 initial_args: Namespace = parser.parse_known_args()[0]
-logger.info(f"initial_args: {initial_args}")
 
 """
 update args from config yaml
@@ -58,5 +59,7 @@ class_name = "Args"
 
 ArgsClass = get_class(module_name, class_name)
 args = ArgsClass()
+logger, logger_debug = setup_logger(debug_logger=True, args=args)
+logger.info(f"initial_args: {initial_args}")
 logger.info(f"args class: {args}")
 

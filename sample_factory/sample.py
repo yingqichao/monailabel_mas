@@ -301,7 +301,7 @@ class Batch_data():
         return label_main, label_pancreas
 
 
-    def process(self, batch_data: list, with_gt: bool):
+    def process(self, batch_data: list, with_gt: str):
         """
         this part of logic is hard to be automatic! 
         please modify it by hand every time you change dataloader!
@@ -312,8 +312,8 @@ class Batch_data():
         # if len(batch_data)==8: 
         #     self.inputs.main, self.inputs.negative, self.labels.main, self.labels.main_idx, self.labels.negative, self.labels.negative_idx, self.labels.pancreas, self.labels.negative_pancreas = batch_data
         # import pdb;pdb.set_trace()
-        if with_gt: 
-            if args.get_negative_sample>0:
+        if with_gt!=args.TEST: 
+            if with_gt==args.TRAIN and args.get_negative_sample>0:
                 self.inputs.main, self.inputs.negative, self.labels.main, self.labels.negative, self.labels.pancreas, self.labels.negative_pancreas = batch_data
             else:
                 self.inputs.main, self.labels.main, self.labels.pancreas = batch_data
@@ -323,7 +323,7 @@ class Batch_data():
         self.image_name = os.path.basename(self.inputs.main.meta["filename_or_obj"][0])
         
 
-    def consume(self, batch_data: list, with_gt: bool):
+    def consume(self, batch_data: list, with_gt: str):
         self.process(batch_data=batch_data, with_gt=with_gt)
         self.window_adjust()
         self.labels.main, self.labels.pancreas = self.label_adjustments(label_main=self.labels.main, label_pancreas=self.labels.pancreas)

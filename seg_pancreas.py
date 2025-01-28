@@ -173,13 +173,13 @@ class seg_pancreas_base():
 
     def preprocessing(self, batch_data: list):
         self.batch_data = Batch_data()
-        self.batch_data.consume(batch_data=batch_data, with_gt=False)
+        self.batch_data.consume(batch_data=batch_data, with_gt=args.TEST)
 
 
-    def preprocessing_with_labels(self, batch_data: list):
+    def preprocessing_with_labels(self, batch_data: list, mode: str):
         # start_time = time.time()
         self.batch_data = Batch_data()
-        self.batch_data.consume(batch_data=batch_data, with_gt=True)
+        self.batch_data.consume(batch_data=batch_data, with_gt=mode)
         # end_time1 = time.time()
         # self.time_dict['preprocess'] = end_time1-start_time
     
@@ -288,7 +288,7 @@ class seg_pancreas_base():
         for idx_val, batch_data in enumerate(tqdm(self.data_factory.val_loader, disable=not self.is_master_process)):
             batch_data: list = [item.to(device) for item in batch_data]
 
-            self.preprocessing_with_labels(batch_data)
+            self.preprocessing_with_labels(batch_data, mode=args.EVAL)
 
             self.inference_for_validation()
             self.plot_results(idx_val, interval=5, rank=str(get_local_rank()))
@@ -398,7 +398,7 @@ class seg_pancreas_base():
                 self.global_training_step += 1
                 batch_data: list = [item.to(device) for item in batch_data]
 
-                self.preprocessing_with_labels(batch_data=batch_data)
+                self.preprocessing_with_labels(batch_data=batch_data, mode=args.TRAIN)
 
                 loss, info = self.inference_for_training()
 
@@ -484,7 +484,7 @@ class seg_pancreas_base():
                 for idx_train, batch_data in enumerate(tqdm(self.data_factory.train_loader, disable=not self.is_master_process)):
                     # try:
                         batch_data: list = [item.to(device) for item in batch_data]
-                        self.preprocessing_with_labels(batch_data)
+                        self.preprocessing_with_labels(batch_data, mode=args.EVAL)
                         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_train)
                         self.plot_results_2d(idx_train, interval=1, suffix=f"_train_all_{ckpt_base}", rank=str(get_local_rank()),
                                              save_niftii=True)
@@ -496,7 +496,7 @@ class seg_pancreas_base():
                 for idx_val, batch_data in enumerate(tqdm(self.data_factory.val_loader, disable=not self.is_master_process)):
                     # try:
                         batch_data: list = [item.to(device) for item in batch_data]
-                        self.preprocessing_with_labels(batch_data)
+                        self.preprocessing_with_labels(batch_data, mode=args.EVAL)
                         # logger.info("start inference")
                         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_val)
                         self.plot_results_2d(idx_val, interval=1, suffix=f"_val_all_{ckpt_base}" , rank=str(get_local_rank()),

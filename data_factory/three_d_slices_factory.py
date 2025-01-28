@@ -151,12 +151,30 @@ class DataFactory():
 
         images = [os.path.join(self.image_dir, filename) for filename in filenames]
         segs = [os.path.join(self.mask_dir, filename) for filename in filenames]
-        split_index = math.ceil(len(segs) * args.train_rate)
-        images_train, images_val, segs_train, segs_val = images[:split_index], images[split_index:], segs[:split_index], segs[split_index:]
-        
-        ## pancreas mask
+        # split_index = math.ceil(len(segs) * args.train_rate)
+        # images_train, images_val, segs_train, segs_val = images[:split_index], images[split_index:], segs[:split_index], segs[split_index:]
+        # ## pancreas mask
         segs_pancreas = [os.path.join(self.mask_pancreas_dir, filename) for filename in filenames]
-        segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
+        # segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
+        images_train, images_val, segs_train, segs_val = [], [], [], []
+        segs_pancreas_train, segs_pancreas_val = [], []
+        kpi_dataset = {
+            # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
+            "428A", "432A", "433A", "434A", "436A", "437A", "439A", "442A", "444A",
+            "447A", "450A", "451A", "453A", "455A", "457A", "459A", "460A", "462A",
+            "464A", "465A", "467A", "468A", "469A"
+        }
+        for filename in filenames:
+            if filename in kpi_dataset:
+                images_val.append(os.path.join(self.image_dir, filename))
+                segs_val.append(os.path.join(self.mask_dir, filename))
+                segs_pancreas_val.append(os.path.join(self.mask_pancreas_dir, filename))
+            else:
+                images_train.append(os.path.join(self.image_dir, filename))
+                segs_train.append(os.path.join(self.mask_dir, filename))
+                segs_pancreas_train.append(os.path.join(self.mask_pancreas_dir, filename))
+
+
         assert len(segs_pancreas)==len(segs), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
         
         ## support a list of seg as masks: pancreas, tumor, etc.
@@ -183,7 +201,7 @@ class DataFactory():
                 ## pancreas mask
                 segs_pancreas_test += [os.path.join(mask_pancreas_test_dir, filename) for filename in filenames_test]
 
-            assert len(segs_pancreas_test)==len(images_test), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
+            assert len(segs_pancreas_test)==len(images_test), (f"check mask length: {len(segs_pancreas_test)} vs {len(images_test)}")
             
             ## support a list of seg as masks: pancreas, tumor, etc.
             segs_test_list = []

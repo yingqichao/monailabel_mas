@@ -75,7 +75,7 @@ class LossFactory():
         ## only perform loss calculation on center slices if needed
         if slices is not None:
             output_classification = output_classification[slices]
-            labels = labels[slices]
+            labels = labels[..., slices]
 
         indices_main = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
 
@@ -119,13 +119,9 @@ class LossFactory():
                 slicewise_weight = slicewise_weight[slices]
 
         slices_sum = outputs.shape[-1]
-
         indices_pancreas = torch.sum(labels, dim=tuple(range(labels_pancreas.dim()-1)))>args.min_tumor_size_required
-        
         loss_seg: torch.Tensor = 0
-        ## per slice weighting
-        min_required_slice = slices_sum//2
-        valid_slice = 0
+        # min_required_slice, valid_slice = slices_sum//2, 0
         for i in range(slices_sum):
             slice_w = slicewise_weight[i] if slicewise_weight is not None else 1
             if indices_pancreas[i]:
@@ -133,14 +129,13 @@ class LossFactory():
                 # if signature=="main":
                     ## additional bce loss within pancreas region to encourage correct pnet prediction
             loss_seg += self.focal_masked_loss(outputs[..., i:i+1], labels[..., i:i+1], weight=labels_pancreas[..., i:i+1])*slice_w
-
-            valid_slice += 1
+            # valid_slice += 1
             # else:
             #     if valid_slice<min_required_slice:
             #         loss_seg += args.hyperparam_negative*self.bce_with_logit_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
             #         valid_slice += 1
 
-        loss_seg /= (valid_slice+1e-6)
+        loss_seg /= slices_sum #(valid_slice+1e-6)
         loss_seg += hyperparam*loss_seg
 
         ### aggregate to total loss
