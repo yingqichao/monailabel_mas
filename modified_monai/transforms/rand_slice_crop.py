@@ -104,7 +104,7 @@ def rescale_nifti(img: MetaTensor, new_scale: List[float], original_scale: List[
         ori_shape = img_size
         new_shape = img.data.shape[-3:]
 
-    logger.info(f"RANK {get_local_rank()}  {filename} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
+    # logger.info(f"RANK {get_local_rank()}  {filename} ori_scale: {original_scale}. new_scale: {new_scale}. ori_size: {ori_shape}. new_size: {new_shape}")
 
 
     return img
@@ -339,17 +339,16 @@ class RandSpatialCrop(Randomizable, Crop):
             idx_tumor_start, idx_tumor_end = rnd_begin_main[-1], rnd_begin_main[-1]+self.output_size[-1]
             interval1 = idx_tumor_start-0
             interval2 = img_size[-1]-idx_tumor_end
-            valid_1, valid_2 = interval1>=self.output_size[-1], interval2>=self.output_size[-1]
+            # valid_1, valid_2 = interval1>=self.output_size[-1], interval2>=self.output_size[-1]
 
-            rnd_begin = [np.random.randint(0,max(1,img_size[0]-self.output_size[0])), np.random.randint(0,max(1,img_size[1]-self.output_size[1]))]
             idx_start_1 = np.random.randint(0,max(1,idx_tumor_start-self.output_size[-1]))
-
             min_req_idx = img_size[-1]-self.output_size[-1]
             idx_start_2 = np.random.randint(min(idx_tumor_end, min_req_idx),min(idx_tumor_end+self.output_size[-1],img_size[-1]-self.output_size[-1])+1)
-            
             throw_coin = (interval1>interval2)#np.random.random()>0.5
-            apply_1 = valid_1 and ((not valid_2) or (throw_coin))
-            idx_start =  idx_start_1 if apply_1 else idx_start_2
+            # apply_1 = valid_1 and ((not valid_2) or (throw_coin))
+            idx_start =  idx_start_1 if throw_coin else idx_start_2
+
+            rnd_begin = [np.random.randint(0,max(1,img_size[0]-self.output_size[0])), np.random.randint(0,max(1,img_size[1]-self.output_size[1]))]
             rnd_begin = rnd_begin+[idx_start]
 
             ## SET
@@ -402,7 +401,7 @@ class RandSpatialCrop(Randomizable, Crop):
         self.gt_tumor_roi_loc[self.image_name]['Mask X location'] = (h_min, h_max, (h_min+h_max)//2, h_max-h_min)
         self.gt_tumor_roi_loc[self.image_name]['Mask Y location'] = (w_min, w_max, (w_min+w_max)//2, w_max-w_min)
         self.gt_tumor_roi_loc[self.image_name]['Mask Z location'] = (s_min, s_max, (s_min+s_max)//2, s_max-s_min)
-        logger.info(f"RANK {get_local_rank()}  {self.image_full_name} GT: {self.gt_tumor_roi_loc[self.image_name]}")
+        # logger.info(f"RANK {get_local_rank()}  {self.image_full_name} GT: {self.gt_tumor_roi_loc[self.image_name]}")
 
 
     def crop_roi(self, img: MetaTensor):
@@ -513,7 +512,7 @@ class RandSpatialCrop(Randomizable, Crop):
                                 rnd_begin[2]:rnd_begin[2]+self.output_size[2]
                                 ]
 
-                logger.info(f"RANK {get_local_rank()}  {self.image_full_name} Cropped: {rnd_begin}")
+                # logger.info(f"RANK {get_local_rank()}  {self.image_full_name} Cropped: {rnd_begin}")
                 ###### provably synchronized  
                 # print("----------")
                 # print(img_size)

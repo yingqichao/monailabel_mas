@@ -86,7 +86,7 @@ class ModelFactory():
         using deepspeed
         """
         if args.enable_deepspeed:
-            self.init_deepspeed_engine(mode="train" if not args.eval else "eval",
+            self.init_deepspeed_engine(mode="train" if (args.task==args.TRAIN) else "eval",
                                                     tag=args.pretrain)
 
         """

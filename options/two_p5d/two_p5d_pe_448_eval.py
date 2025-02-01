@@ -13,7 +13,7 @@ class Args:
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    eval: bool = True                           ## visualize preds on all slices, skip training
+    task: str = "visualize"                           ## visualize preds on all slices, skip training
     skip_data_prep: bool = True                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """
@@ -21,7 +21,7 @@ class Args:
     """
     min_tumor_size_required: int = 20
     hyperparam_negative: float = 0.2
-    
+    norm_intensity: bool = True
     """
     model arch related
     """
@@ -81,4 +81,5 @@ class Args:
     EVAL = "eval"
     TRAIN = "train"
     TEST = "test"
+    VISUALIZE = "visualize"
     

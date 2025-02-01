@@ -4,7 +4,8 @@ class Args:
     general
     """
     mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth" #"best_2p5d_pe_default_2p5d_448_forcesave_69.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
+    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth" 
+    # finetuned with negative sample: "best_2p5d_pe_default_2p5d_448_forcesave_67.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_with_neg"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
@@ -13,7 +14,7 @@ class Args:
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    eval: bool = False                           ## visualize preds on all slices, skip training
+    task: str = "train"                                 ## visualize preds on all slices, skip training
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """
@@ -21,7 +22,7 @@ class Args:
     """
     min_tumor_size_required: int = 20
     hyperparam_negative: float = 0.2
-    
+    norm_intensity: bool = True
     """
     model arch related
     """

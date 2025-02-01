@@ -118,7 +118,7 @@ else:
     raise NotImplementedError("mode not found. check config!")
     # pancreas_module = seg_pancreas_base()
 
-if not args.eval:
+if (args.task==args.TRAIN):
         ### we need to expose all bugs in the training loop
     # try:
         epoch_loss_values, metric_values = pancreas_module.train_loop()
@@ -135,6 +135,8 @@ if not args.eval:
 
     #     pancreas_module.save_model(log_ckpt_dir, model_name, epoch=None)
     #     print(f"emergency saved {model_name}")
+elif (args.task==args.EVAL):
+    pancreas_module.eval_loop()
 else:
     """
     generate all prediction results on train/val/test set

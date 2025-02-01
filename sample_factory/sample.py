@@ -168,6 +168,8 @@ class Labels():
         self.main_idx: MetaTensor = None
         self.negative_idx: MetaTensor = None
 
+import pandas as pd
+import ast
 class Batch_data():
     """inputs, outputs, labels of model"""
     def __init__(self): #, logger_debug=None, hyperparam_negative=0.2, min_tumor_size_required=20, visualize_negative=False):
@@ -184,6 +186,55 @@ class Batch_data():
         self.hyperparam_negative = args.hyperparam_negative
         self.visualize_negative = args.visualize_negative
 
+        out_dirs = {
+            args.TEST: [
+                "/raid/datasets/184file_heart_kidney_liver/location_and_intensity.txt",
+                "/raid/datasets/207file_heart_kidney_liver/location_and_intensity.txt",
+            ],
+            args.TRAIN: [
+                "/raid/datasets/origin_heart_kidney_liver/location_and_intensity.txt",
+            ],
+            args.EVAL: [
+                "/raid/datasets/origin_heart_kidney_liver/location_and_intensity.txt",
+                "/raid/datasets/207file_heart_kidney_liver/location_and_intensity.txt",
+            ]
+        }
+        self.key_organs = {'heart','spleen','kidney_left','kidney_right','pancreas'}
+        self.filename_bbx_inten_dict = {}
+        self.avg_inten_organ = {}
+        self.count_inten_organ = {}
+        for period in [args.TRAIN, args.EVAL, args.TEST]:
+            self.filename_bbx_inten_dict[period] = {}
+            self.avg_inten_organ[period] = {}
+            self.count_inten_organ[period] = {}
+            for organ in self.key_organs:
+                self.avg_inten_organ[period][organ] = 0
+                self.count_inten_organ[period][organ] = 0
+
+            for sample_csv in out_dirs[period]:
+                # avg_heart, avg_spleen, avg_pan, avg_kid_left, avg_kid_right = 0,0,0,0,0
+                # num_heart, num_spleen, num_pan, num_kid_left, num_kid_right = 0,0,0,0,0
+                with open(sample_csv, 'r') as file:
+                    lines = file.readlines()
+
+                    for line in lines[1:]:
+                        line = line.strip()
+                        comma_index = line.find(',')
+                        if comma_index != -1: 
+                            key = line[:comma_index].strip()
+                            value = line[comma_index + 1:].strip()
+                            value = eval(value)
+                            self.filename_bbx_inten_dict[period][key] = value
+
+                            for organ in self.key_organs:
+                                if organ in value:
+                                    self.avg_inten_organ[period][organ] += value[organ][-1]
+                                    self.count_inten_organ[period][organ] += 1
+                    
+            for organ in self.key_organs:
+                self.avg_inten_organ[period][organ] /= (self.count_inten_organ[period][organ]+1e-6)
+
+
     def __iter__(self):
         # first tumor then pancreas
         res = [self.labels.main, self.outputs.main, self.labels.pancreas, self.outputs.pancreas]
@@ -196,7 +247,37 @@ class Batch_data():
 
         self.labels.main, self.labels.negative, self.labels.pancreas, self.labels.negative_pancreas = sloped_mask(res)
     
-    def window_adjust(self):
+    def window_adjust(self, with_gt: str):
+        ## load average spleen intensity of the sample
+        if args.norm_intensity:
+            if self.image_name in self.filename_bbx_inten_dict[with_gt]:
+                info_dict = self.filename_bbx_inten_dict[with_gt][self.image_name]
+                
+                if 'spleen' in info_dict:
+                    avg_sample: float = info_dict['spleen'][-1]
+                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['spleen']
+                    self.inputs.main *= (avg_dataset/avg_sample)
+                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} spleen {avg_sample} -> {avg_dataset}")
+                elif 'kidney_left' in info_dict:
+                    avg_sample: float = info_dict['kidney_left'][-1]
+                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['kidney_left']
+                    self.inputs.main *= (avg_dataset/avg_sample)
+                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} kidney_left {avg_sample} -> {avg_dataset}")
+                elif 'kidney_right' in info_dict:
+                    avg_sample: float = info_dict['kidney_right'][-1]
+                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['kidney_right']
+                    self.inputs.main *= (avg_dataset/avg_sample)
+                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} kidney_right {avg_sample} -> {avg_dataset}")
+                elif 'heart' in info_dict:
+                    avg_sample: float = info_dict['heart'][-1]
+                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['heart']
+                    self.inputs.main *= (avg_dataset/avg_sample)
+                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} heart {avg_sample} -> {avg_dataset}")
+                else:
+                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} cannot normalize for sample: {self.image_name}")
+            else:
+                logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} NOT FOUND in {with_gt}: {self.image_name}")
+        
         res = [self.inputs.main, self.inputs.negative]
         
         self.inputs.main, self.inputs.negative = window_adjust(res)
@@ -325,7 +406,7 @@ class Batch_data():
 
     def consume(self, batch_data: list, with_gt: str):
         self.process(batch_data=batch_data, with_gt=with_gt)
-        self.window_adjust()
+        self.window_adjust(with_gt=with_gt)
         self.labels.main, self.labels.pancreas = self.label_adjustments(label_main=self.labels.main, label_pancreas=self.labels.pancreas)
         self.labels.negative, self.labels.negative_pancreas = self.label_adjustments(label_main=self.labels.negative, label_pancreas=self.labels.negative_pancreas)
         self.get_sloped_masks()
@@ -427,3 +508,20 @@ def get_closest_distance(self, mask: torch.Tensor, k_size: int):
         res[req] = itmp
 
     return res
+
+if __name__ == "__main__":
+    # batch = Batch_data()
+    # Read the CSV file, treating the first row as the header
+    csv_name = "/raid/datasets/origin_heart_kidney_liver/location_and_intensity.txt",
+            
+    df = pd.read_csv(csv_name)
+
+    # Convert the 'bbx' column from string to dictionary
+    df['bbx'] = df['bbx'].apply(ast.literal_eval)
+
+    # Create a dictionary with 'filename' as keys and 'bbx' as values
+    filename_bbx_dict = df.set_index('filename')['bbx'].to_dict()
+
+    # Display the resulting dictionary
+    print(filename_bbx_dict)
+    import pdb;pdb.set_trace()

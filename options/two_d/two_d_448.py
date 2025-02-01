@@ -4,16 +4,16 @@ class Args:
     general
     """
     mode: str = "2d"                           ## 2d, 2p5d or 3d
-    pretrain: str = None #"best_2d_default_2d_448_forcesave_9.pth"                           ## checkpoint name
+    pretrain: str = "best_2d_default_2d_448_forcesave_209.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2d_448"                  ## signature for experiment
     dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
-    strict_load: bool = False
+    strict_load: bool = True
     """
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    eval: bool = False                           ## visualize preds on all slices, skip training
+    task: str = "train"                         ## visualize preds on all slices, skip training
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """

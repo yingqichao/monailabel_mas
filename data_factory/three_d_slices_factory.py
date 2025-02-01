@@ -224,7 +224,7 @@ class DataFactory():
             segs_test_list.append(segs_pancreas_test)
 
 
-        if not args.eval:
+        if (args.task==args.TRAIN) or (args.task==args.EVAL):
             """
             training data loading. Include data aug
             """

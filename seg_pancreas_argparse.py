@@ -14,7 +14,10 @@ def get_class(module_name, class_name):
     return getattr(module, class_name)
 
 def setup_logger(debug_logger=False, args: Args=None):
-    logger_debug_filename = f"{args.mode}_{args.signature}.log"
+    if args is None:
+        logger_debug_filename = f"{args.mode}_{args.signature}.log"
+    else:
+        logger_debug_filename = "debug.log"
     if debug_logger:
         filepath = os.path.join(os.getcwd(), logger_debug_filename)
     else:
