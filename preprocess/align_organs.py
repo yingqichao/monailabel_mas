@@ -31,61 +31,6 @@ if __name__ == '__main__':
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
-
-
-    class ICPAligner:
-        def __init__(self, max_iterations=50, tolerance=1e-6):
-            self.max_iterations = max_iterations
-            self.tolerance = tolerance
-
-        def point_cloud_from_mask(self, mask):
-            # Convert mask to point cloud
-            points = torch.nonzero(mask).float()
-            return points
-
-        def icp(self, source, target):
-            # Implement ICP algorithm
-            source = source.cpu().numpy()
-            target = target.cpu().numpy()
-            
-            tree = cKDTree(target)
-            prev_error = np.inf
-            
-            for _ in range(self.max_iterations):
-                # Find nearest neighbors
-                distances, indices = tree.query(source)
-                
-                # Compute centroids
-                source_centroid = np.mean(source, axis=0)
-                target_centroid = np.mean(target[indices], axis=0)
-                
-                # Center the point clouds
-                source_centered = source - source_centroid
-                target_centered = target[indices] - target_centroid
-                
-                # Compute rotation using SVD
-                H = np.dot(source_centered.T, target_centered)
-                U, _, Vt = np.linalg.svd(H)
-                R = np.dot(Vt.T, U.T)
-                
-                # Ensure right-handed coordinate system
-                if np.linalg.det(R) < 0:
-                    Vt[-1,:] *= -1
-                    R = np.dot(Vt.T, U.T)
-                
-                # Compute translation
-                t = target_centroid - np.dot(R, source_centroid)
-                
-                # Apply transformation
-                source = np.dot(R, source.T).T + t
-                
-                # Compute error
-                mean_error = np.mean(distances)
-                if np.abs(prev_error - mean_error) < self.tolerance:
-                    break
-                prev_error = mean_error
-            
-            return torch.from_numpy(R).float(), torch.from_numpy(t).float()
     
 
     class SoftIoULoss(nn.Module):
@@ -102,25 +47,25 @@ if __name__ == '__main__':
             total_iou = 0
             valid_organs = 0
             
-            for organ in self.organs:
-                # Create binary masks for current organ
-                pred_organ = torch.where((pred_masks == organ), pred_masks/organ, 0)
-                target_organ = torch.where((target_masks == organ), target_masks/organ, 0)
+            # for organ in self.organs:
+            #     # Create binary masks for current organ
+            #     pred_organ = torch.where((pred_masks == organ), pred_masks/organ, 0)
+            #     target_organ = torch.where((target_masks == organ), target_masks/organ, 0)
 
                 # if pred_organ.sum()<100 or target_organ.sum()<100:
                 #     logger_debug.info(f"organ {organ} too small.. skip")
                 #     continue
 
                 # Calculate soft intersection and union
-                intersection = (pred_organ * target_organ).sum(dim=(1,2,3))
-                union = (pred_organ + target_organ).sum(dim=(1,2,3)) - intersection
+            intersection = (pred_masks * target_masks).sum(dim=(1,2,3))
+            union = (pred_masks + target_masks).sum(dim=(1,2,3)) - intersection
 
-                # Compute organ-specific IoU
-                iou = (intersection + self.eps) / (union + self.eps)
-                total_iou += iou.mean()  # Average over batch
-                valid_organs += 1
+            # Compute organ-specific IoU
+            iou = (intersection + self.eps) / (union + self.eps)
+            total_iou += iou.mean()  # Average over batch
+            valid_organs += 1
 
-            return 1 - (total_iou / valid_organs)  # Soft-IoU loss
+            return 1 - total_iou #(total_iou / valid_organs)  # Soft-IoU loss
 
     class CTAlignment(nn.Module):
         def __init__(self):
@@ -128,7 +73,6 @@ if __name__ == '__main__':
             # Initialize rotation (Euler angles) and translation
             self.rotation = nn.Parameter(torch.zeros(3))  # [rx, ry, rz]
             self.translation = nn.Parameter(torch.zeros(3))  # [tx, ty, tz]
-            self.icp_aligner = ICPAligner()
 
         def forward(self, x: torch.Tensor):
             """Applies 3D affine transformation"""
@@ -136,7 +80,9 @@ if __name__ == '__main__':
             affine = self._create_affine(R, self.translation).to(x.device)
             # import pdb;pdb.set_trace()
             grid = F.affine_grid(affine, x.unsqueeze(0).unsqueeze(0).size(), align_corners=False)
-            return F.grid_sample(x.unsqueeze(0).unsqueeze(0).float(), grid, align_corners=False).squeeze()
+            grid = F.grid_sample(x.unsqueeze(0).unsqueeze(0).float(), grid, align_corners=False).squeeze()
+
+            return grid
 
         def euler_to_matrix(self, angles):
             """Convert Euler angles to rotation matrix (ZYX order)"""
@@ -163,18 +109,6 @@ if __name__ == '__main__':
             affine[:3, 3] = t
             return affine[:3, :].unsqueeze(0)  # (1, 3, 4)
         
-        def icp_init(self, source_mask, target_mask):
-            # Extract point clouds
-            source_points = self.icp_aligner.point_cloud_from_mask(source_mask)
-            target_points = self.icp_aligner.point_cloud_from_mask(target_mask)
-            
-            # Apply ICP
-            R, t = self.icp_aligner.icp(source_points, target_points)
-            
-            # Update parameters
-            self.rotation.data = R
-            self.translation.data = t
-        
     
     def pad_tensor(tensor, target_size):
         current_size = tensor.size()
@@ -183,6 +117,41 @@ if __name__ == '__main__':
             padding.extend([0, max(0, t - c)])
         return F.pad(tensor, tuple(padding), mode='constant', value=0)
         
+    import kornia
+    import math
+    def gaussian_kernel_3d(kernel_size, sigma):
+        kernel = torch.zeros(kernel_size, kernel_size, kernel_size)
+        center = kernel_size // 2
+        
+        for x in range(kernel_size):
+            for y in range(kernel_size):
+                for z in range(kernel_size):
+                    x0 = x - center
+                    y0 = y - center
+                    z0 = z - center
+                    kernel[x, y, z] = math.exp(-(x0**2 + y0**2 + z0**2) / (2 * sigma**2))
+        
+        kernel = kernel / kernel.sum()
+        return kernel.double().cuda()
+    
+
+    def gaussian_blur_3d(tensor, kernel_size, sigma):
+        C, D, H, W = tensor.shape
+        kernel = gaussian_kernel_3d(kernel_size, sigma)
+        
+        # Reshape kernel for grouped convolution
+        kernel = kernel.view(1, 1, kernel_size, kernel_size, kernel_size)
+        kernel = kernel.repeat(C, 1, 1, 1, 1)
+        
+        # Pad the input tensor
+        pad_size = kernel_size // 2
+        padded_tensor = F.pad(tensor.unsqueeze(0), (pad_size,)*6, mode='reflect')
+        
+        # Apply 3D convolution
+        blurred = F.conv3d(padded_tensor, kernel, groups=C)
+        
+        return blurred.squeeze(0)
+
 
     def align_volumes(M_A, M_V, organs=[1,2,3,4], epochs=100):
         model = CTAlignment().cuda()
@@ -190,9 +159,10 @@ if __name__ == '__main__':
         # import pdb;pdb.set_trace()
         opt = torch.optim.Adam(model.parameters(), lr=0.01)
         loss, epoch = 1, 0
-
-        # Initialize with ICP
-        model.icp_init(M_V, M_A)
+        M_A = M_A[None].repeat(4,1,1,1)
+        for idx, intensity in enumerate([51,1,2,3]):
+            M_A[idx] = torch.where((M_A[idx]==intensity), M_A[idx]/intensity, 0.)
+        M_A = gaussian_blur_3d(M_A, kernel_size=9, sigma=1.0)
         
         while loss>0.1: #for epoch in range(epochs):
             opt.zero_grad()
@@ -202,7 +172,12 @@ if __name__ == '__main__':
             # import pdb;pdb.set_trace()
             
             # Calculate soft-IoU loss
-            loss = criterion(M_V_trans[None], M_A[None])
+            M_V_trans = M_V_trans[None].repeat(4,1,1,1)
+            for idx, intensity in enumerate([51,1,2,3]):
+                M_V_trans[idx] = torch.where((M_V_trans[idx]==intensity), M_V_trans[idx]/intensity, 0.)
+
+
+            loss = criterion(M_V_trans, M_A)
             logger_debug.info(f"iteration {epoch} -- loss {loss.item()}")
             
             loss.backward()
@@ -247,7 +222,7 @@ if __name__ == '__main__':
                     target_size = (max(d1, d2),max(h1, h2),max(w1,w2))
                     M_A, M_V = pad_tensor(M_A, target_size), pad_tensor(M_V, target_size)
 
-                    rotation, translation = align_volumes(M_A, M_V, organs=[1], epochs=100)
+                    rotation, translation = align_volumes(M_A, M_V, organs=[51,1,2,3], epochs=100)
 
                     bbx_inten_info = f"{filenames_A[k]},{filenames_V[k]},{rotation},{translation}"
                     f.writelines([f"{bbx_inten_info}\n"])
