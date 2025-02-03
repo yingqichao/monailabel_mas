@@ -96,38 +96,30 @@ class DataFactory():
         self.negative_iter = None
 
         self.test_sample_interval = 10
-        base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin_normalized" if args.normalized else "datasets/origin")
+        base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin")
         self.base_dir = base_dir_default #if base_dir is None else base_dir
 
         self.image_dir = os.path.join(self.base_dir, 'images_A')
-        self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
+        if args.enable_sdf:
+            self.mask_dir = os.path.join(args.dataset_basedir, "datasets/origin_SDF_nitfi_normed")
+        else:
+            self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
         # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
 
-        mask_pancreas_dir_default = os.path.join(args.dataset_basedir, "datasets/425file_normalized_organ_segmentation" if args.normalized else "datasets/425_origin_organ_segmentation")
+        mask_pancreas_dir_default = os.path.join(args.dataset_basedir, "datasets/425_origin_organ_segmentation")
         self.mask_pancreas_dir = mask_pancreas_dir_default #if mask_pancreas_dir is None else mask_pancreas_dir
 
         self.file_format=".nii.gz"
         
-        if args.normalized:
-            self.image_test_dir=[
-                    os.path.join(args.dataset_basedir, "datasets/184file_normalized/images_A"),
-                    os.path.join(args.dataset_basedir, "datasets/207file_normalized/images_A2"),
-                ]
-            
-            self.mask_pancreas_test_dir = [
-                os.path.join(args.dataset_basedir, "datasets/184file_normalized_organ_segmentation"),
-                os.path.join(args.dataset_basedir, "datasets/207file_normalized_organ_segmentation"),
+        self.image_test_dir=[
+                os.path.join(args.dataset_basedir, "datasets/184file/images_A"),
+                os.path.join(args.dataset_basedir, "datasets/207file/images_A2"),
             ]
-        else:
-            self.image_test_dir=[
-                    os.path.join(args.dataset_basedir, "datasets/184file/images_A"),
-                    os.path.join(args.dataset_basedir, "datasets/207file/images_A2"),
-                ]
-            
-            self.mask_pancreas_test_dir = [
-                os.path.join(args.dataset_basedir, "datasets/184_origin_organ_segmentation"),
-                os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation"),
-            ]
+        
+        self.mask_pancreas_test_dir = [
+            os.path.join(args.dataset_basedir, "datasets/184_origin_organ_segmentation"),
+            os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation"),
+        ]
 
         
 
@@ -189,7 +181,10 @@ class DataFactory():
         }
         for filename in kpi_dataset_val:
             images_val.append(os.path.join(args.dataset_basedir, "datasets/207file/images_A2", filename))
-            segs_val.append(os.path.join(args.dataset_basedir, "datasets/207_mask_part", filename))
+            if args.enable_sdf:
+                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207_mask_part_SDF_nifti_normed", filename))
+            else:
+                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207_mask_part", filename))
             segs_pancreas_val.append(os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation", filename))
 
         

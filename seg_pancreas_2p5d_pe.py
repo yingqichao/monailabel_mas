@@ -159,6 +159,9 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             inputs, labels_main, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.main, self.batch_data.labels.pancreas
             val_outputs, _ = self.model_factory.model(inputs, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
             val_outputs_main = self.post_trans(val_outputs["main"])
+            if args.enable_sdf:
+                ## transform the SDF label into binary
+                self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
             self.batch_data.outputs.main = val_outputs_main
         
         
@@ -242,12 +245,13 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
             if idx==0:                                                                                ### colect the training results
                 self.batch_data.outputs.main = self.post_trans(outputs_main)
-                # self.batch_data.outputs.pancreas = self.post_trans(outputs_pancreas)
+                if args.enable_sdf:
+                    ## transform the SDF label into binary
+                    self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
                 loss_main, info_main = loss_aggregate, info
             else:
                 self.batch_data.outputs.negative_main = self.post_trans(outputs_main)
-                # self.batch_data.outputs.negative_pancreas = self.post_trans(outputs_pancreas)
-        
+                
 
         """
         step after two-passes * two-samples
@@ -481,13 +485,15 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             # lowres_predictions = aux_outputs["lowres_predictions"]
             ## investigate diff between predictions
             output_main_temp: MetaTensor = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
-            gt_main_mean, gt_pancreas_mean = positive_labels.mean(), positive_pancreas_labels.mean()
+            positive_labels_temp: MetaTensor = positive_labels if not args.enable_sdf else self.post_trans(positive_labels)
+            gt_main_mean = positive_labels_temp.mean()
+            gt_pancreas_mean = positive_pancreas_labels.mean()
             pred_main_mean = output_main_temp.mean() #, output_pancreas_temp.mean()
             # output_diff = (output_main_temp-output_pancreas_temp).abs().mean()
 
 
             loss: torch.Tensor = 0
-            info += f"main_gt:{100*gt_main_mean.item():.5f}/{100*pred_main_mean.item():.5f}" #, panc_gt:{100*gt_pancreas_mean.item():.5f}/{100*pred_pancreas_mean.item():.5f}"
+            info += f"main_gt:{100*gt_main_mean.item():.5f}/{100*pred_main_mean.item():.5f}, panc_gt:{100*gt_pancreas_mean.item():.5f}"
 
             """
             segmenting PNET loss (containing classify pos and neg)

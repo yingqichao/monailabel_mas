@@ -114,16 +114,18 @@ def get_roi(img: MetaTensor):
     """
     input shape should be C, H, W, S, without batch!
     """
+    if args.enable_sdf:
+        img = F.sigmoid(img)
+
     collapsed_mask = img[0]
-    threshold = 10
     # Find the first and last indices in each dimension where the sum is >= threshold
     h_sum = collapsed_mask.sum(dim=(1, 2))
     w_sum = collapsed_mask.sum(dim=(0, 2))
     s_sum = collapsed_mask.sum(dim=(0, 1))
 
-    h_indices = torch.nonzero(h_sum >= threshold).squeeze()
-    w_indices = torch.nonzero(w_sum >= threshold).squeeze()
-    s_indices = torch.nonzero(s_sum >= threshold).squeeze()
+    h_indices = torch.nonzero(h_sum >= args.min_tumor_size_required).squeeze()
+    w_indices = torch.nonzero(w_sum >= args.min_tumor_size_required).squeeze()
+    s_indices = torch.nonzero(s_sum >= args.min_tumor_size_required).squeeze()
 
     # Get the first and last indices for each dimension
     h_min, h_max = h_indices[0].item(), h_indices[-1].item()
@@ -570,7 +572,14 @@ class RandSpatialCrop(Randomizable, Crop):
         Apply the transform to `img`, assuming `img` is channel-first and
         slicing doesn't apply to the channel dim.
         """
+        # img = img.float()
         self.image_full_name: str = img.meta["filename_or_obj"]
+        skip_rescale_nifti = False
+        if "SDF" in self.image_full_name:
+            ## represents SDF pNET label
+            logger.info(f"[Skip rescale nifti] {self.image_full_name}")
+            skip_rescale_nifti = True
+
         self.image_name: str = os.path.basename(self.image_full_name)
         if self.image_name not in self.state_dict.keys():
             self.state_dict[self.image_name] = {"occurence": 0}
@@ -588,7 +597,8 @@ class RandSpatialCrop(Randomizable, Crop):
         rescale nifti and store the roi of tumor mask
         """
         if self.rescale_niftii:
-            img = self.do_rescale_niftii(img=img)
+            if not skip_rescale_nifti:
+                img = self.do_rescale_niftii(img=img)
             if not (hasattr(args, "absolute_reshape") and args.absolute_reshape):
                 self.get_roi_from_gt(img=img)
 

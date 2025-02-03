@@ -18,6 +18,10 @@ class Args:
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """
+    loss related
+    """
+    enable_sdf: bool = False
+    """
     task related
     """
     min_tumor_size_required: int = 20

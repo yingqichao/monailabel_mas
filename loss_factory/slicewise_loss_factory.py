@@ -24,7 +24,6 @@ from argparse import Namespace
 import shutil
 from utils.util import OrderedYaml, get_local_rank
 from modified_monai.metrics.dce import DCE
-from modified_monai.losses.focal_loss import FocalLoss
 import torch.nn.functional as F
 
 logger: logging.Logger = seg_pancreas_argparse.logger
@@ -33,6 +32,12 @@ device = seg_pancreas_argparse.device
 args: Args = seg_pancreas_argparse.args
 initial_args: Namespace = seg_pancreas_argparse.initial_args
 
+if args.enable_sdf:
+    from modified_monai.losses.sdf_focal_loss import FocalLoss
+    from modified_monai.losses.sdf_dice import DiceLoss
+else:
+    from modified_monai.losses.focal_loss import FocalLoss
+    from monai.losses.dice import DiceLoss
 
 class LossFactory():
 
@@ -47,7 +52,7 @@ class LossFactory():
         self.focal_loss = FocalLoss(gamma=2.0, alpha=0.8)#.to(device)
         self.focal_masked_loss = FocalLoss(gamma=2.0, alpha=0.8)#.to(device)
         self.class_loss = self.bce_with_logit_loss 
-        self.seg_loss = monai.losses.DiceLoss(sigmoid=True)#.to(device)
+        self.seg_loss = DiceLoss(sigmoid=True)#.to(device)
 
 
     def reset(self,):
@@ -77,7 +82,7 @@ class LossFactory():
             output_classification = output_classification[slices]
             labels = labels[..., slices]
 
-        indices_main = torch.sum(labels, dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+        indices_main = torch.sum(labels if not args.enable_sdf else F.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
 
         class_labels = indices_main[..., None].float()
         loss_class: torch.Tensor = self.class_loss(output_classification, class_labels)
@@ -119,21 +124,16 @@ class LossFactory():
                 slicewise_weight = slicewise_weight[slices]
 
         slices_sum = outputs.shape[-1]
-        indices_pancreas = torch.sum(labels, dim=tuple(range(labels_pancreas.dim()-1)))>args.min_tumor_size_required
+        indices_pancreas = torch.sum(labels if not args.enable_sdf else F.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required
         loss_seg: torch.Tensor = 0
         # min_required_slice, valid_slice = slices_sum//2, 0
         for i in range(slices_sum):
             slice_w = slicewise_weight[i] if slicewise_weight is not None else 1
+            pred, target = outputs[..., i:i+1], labels[..., i:i+1]
             if indices_pancreas[i]:
-                loss_seg += 1*self.seg_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
-                # if signature=="main":
-                    ## additional bce loss within pancreas region to encourage correct pnet prediction
-            loss_seg += self.focal_masked_loss(outputs[..., i:i+1], labels[..., i:i+1], weight=labels_pancreas[..., i:i+1])*slice_w
-            # valid_slice += 1
-            # else:
-            #     if valid_slice<min_required_slice:
-            #         loss_seg += args.hyperparam_negative*self.bce_with_logit_loss(outputs[..., i:i+1], labels[..., i:i+1])*slice_w
-            #         valid_slice += 1
+                loss_seg += 1*self.seg_loss(pred, target)*slice_w
+               
+            loss_seg += self.focal_masked_loss(pred, target, weight=labels_pancreas[..., i:i+1])*slice_w
 
         loss_seg /= slices_sum #(valid_slice+1e-6)
         loss_seg += hyperparam*loss_seg

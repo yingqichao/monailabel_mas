@@ -4,7 +4,7 @@ class Args:
     general
     """
     mode: str = "3d"                           ## 2d, 2p5d or 3d
-    pretrain: str = "best_3d_default_3d_448_forcesave_25.pth"                       ## checkpoint name
+    pretrain: str = "best_3d_default_3d_448_forcesave_4.pth"                       ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "3d_448"                  ## signature for experiment
     dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
@@ -13,7 +13,7 @@ class Args:
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    eval: bool = False                           ## visualize preds on all slices, skip training
+    task: str = "train"                               ## visualize preds on all slices, skip training
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """
@@ -21,7 +21,7 @@ class Args:
     """
     min_tumor_size_required: int = 20
     hyperparam_negative: float = 0.2
-    
+    norm_intensity: bool = True
     """
     model arch related
     """

@@ -409,7 +409,8 @@ class Batch_data():
         self.window_adjust(with_gt=with_gt)
         self.labels.main, self.labels.pancreas = self.label_adjustments(label_main=self.labels.main, label_pancreas=self.labels.pancreas)
         self.labels.negative, self.labels.negative_pancreas = self.label_adjustments(label_main=self.labels.negative, label_pancreas=self.labels.negative_pancreas)
-        self.get_sloped_masks()
+        if not args.enable_sdf:
+            self.get_sloped_masks()
         self.divisable_2d()
 
     def __getitem__(self, key):

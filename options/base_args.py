@@ -16,7 +16,10 @@ class Args:
     task: str = "train"                           ## visualize preds on all slices, skip training
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
-
+    """
+    loss related
+    """
+    enable_sdf: bool = True
     """
     task related
     """
