@@ -21,7 +21,6 @@ from torch.nn.modules.loss import _Loss
 
 from monai.networks import one_hot
 from monai.utils import LossReduction
-from monai.losses.dice import DiceLoss
 
 class FocalLoss(_Loss):
     """
@@ -116,7 +115,6 @@ class FocalLoss(_Loss):
         weight = torch.as_tensor(weight) if weight is not None else None
         self.register_buffer("class_weight", weight)
         self.class_weight: None | torch.Tensor
-        self.seg_loss = DiceLoss(sigmoid=True)#.to(device)
 
     def forward(self, input: torch.Tensor, target: torch.Tensor, weight: torch.Tensor = None) -> torch.Tensor:
         """
@@ -135,16 +133,13 @@ class FocalLoss(_Loss):
             ValueError: When ``self.weight`` is/contains a value that is less than 0.
 
         """
-        self.seg_loss(input, target)
-
-
         n_pred_ch = input.shape[1]
 
-        if self.to_onehot_y:
-            if n_pred_ch == 1:
-                warnings.warn("single channel prediction, `to_onehot_y=True` ignored.")
-            else:
-                target = one_hot(target, num_classes=n_pred_ch)
+        # if self.to_onehot_y:
+        #     if n_pred_ch == 1:
+        #         warnings.warn("single channel prediction, `to_onehot_y=True` ignored.")
+        #     else:
+        #         target = one_hot(target, num_classes=n_pred_ch)
 
         if not self.include_background:
             if n_pred_ch == 1:
@@ -166,32 +161,33 @@ class FocalLoss(_Loss):
         #         warnings.warn("`include_background=False`, `alpha` ignored when using softmax.")
         #     loss = softmax_focal_loss(input, target, self.gamma, self.alpha)
         # else:
-        target_one_hot = torch.where(F.sigmoid(target)>0.5, 1., 0.)
-        input_one_hot = torch.where(F.sigmoid(input)>0.5, 1., 0.)
-        loss_sigmoid = sigmoid_focal_loss(input, target_one_hot, self.gamma, self.alpha, weight)
+        # target_one_hot = torch.where(torch.sigmoid(target)>0.5, 1., 0.)
+        # input_one_hot = torch.where(torch.sigmoid(input)>0.5, 1., 0.)
+        target_sigmoid = torch.sigmoid(target)
+        loss_sigmoid = sigmoid_focal_loss(input, target_sigmoid, self.gamma, self.alpha, weight)
         loss_sdf = sdf_l1_loss(input, target, self.gamma, self.alpha, weight)
-        loss = torch.where(target_one_hot==input_one_hot, loss_sdf, loss_sigmoid)
-
+        # loss = torch.where(target_one_hot==input_one_hot, loss_sdf, loss_sigmoid)
+        loss = loss_sigmoid + 1 * loss_sdf
 
         num_of_classes = target.shape[1]
-        if self.class_weight is not None and num_of_classes != 1:
-            # make sure the lengths of weights are equal to the number of classes
-            if self.class_weight.ndim == 0:
-                self.class_weight = torch.as_tensor([self.class_weight] * num_of_classes)
-            else:
-                if self.class_weight.shape[0] != num_of_classes:
-                    raise ValueError(
-                        """the length of the `weight` sequence should be the same as the number of classes.
-                        If `include_background=False`, the weight should not include
-                        the background category class 0."""
-                    )
-            if self.class_weight.min() < 0:
-                raise ValueError("the value/values of the `weight` should be no less than 0.")
-            # apply class_weight to loss
-            self.class_weight = self.class_weight.to(loss)
-            broadcast_dims = [-1] + [1] * len(target.shape[2:])
-            self.class_weight = self.class_weight.view(broadcast_dims)
-            loss = self.class_weight * loss
+        # if self.class_weight is not None and num_of_classes != 1:
+        #     # make sure the lengths of weights are equal to the number of classes
+        #     if self.class_weight.ndim == 0:
+        #         self.class_weight = torch.as_tensor([self.class_weight] * num_of_classes)
+        #     else:
+        #         if self.class_weight.shape[0] != num_of_classes:
+        #             raise ValueError(
+        #                 """the length of the `weight` sequence should be the same as the number of classes.
+        #                 If `include_background=False`, the weight should not include
+        #                 the background category class 0."""
+        #             )
+        #     if self.class_weight.min() < 0:
+        #         raise ValueError("the value/values of the `weight` should be no less than 0.")
+        #     # apply class_weight to loss
+        #     self.class_weight = self.class_weight.to(loss)
+        #     broadcast_dims = [-1] + [1] * len(target.shape[2:])
+        #     self.class_weight = self.class_weight.view(broadcast_dims)
+        #     loss = self.class_weight * loss
 
         if self.reduction == LossReduction.SUM.value:
             # Previously there was a mean over the last dimension, which did not

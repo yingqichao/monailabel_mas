@@ -72,20 +72,25 @@ except Exception as e:
 
 
 def window_adjust(inputs: list, w_width=250, w_min=-75, w_max=175):
-    # import pdb;pdb.set_trace()
+    """
+    window adjust by clamping
+    """
     for idx, item in enumerate(inputs):
         if item is None:
             inputs[idx] = None
             continue
 
-        inputs[idx] = torch.where(inputs[idx]>=w_max, w_max, inputs[idx])
-        inputs[idx] = torch.where(inputs[idx]<=w_min, w_min, inputs[idx])
+        # inputs[idx] = torch.where(inputs[idx]>=w_max, w_max, inputs[idx])
+        # inputs[idx] = torch.where(inputs[idx]<=w_min, w_min, inputs[idx])
+        inputs[idx] = torch.clamp(inputs[idx], min=w_min, max=w_max)
         inputs[idx] = (inputs[idx]-w_min)/w_width
     
     return tuple(inputs)
 
 def permute_2d(inputs: list, slice_limit: int=None):
-
+    """
+    permute the input from (b c h w d) to (b*d c h w)
+    """
     for idx, item in enumerate(inputs):
         if item is None:
             inputs[idx] = None
@@ -103,6 +108,9 @@ def permute_2d(inputs: list, slice_limit: int=None):
     return tuple(inputs)
 
 def sloped_mask(inputs:list):
+    """
+    get sloped mask by aggregating k*k region and get the percent of 1's
+    """
 
     for idx, item in enumerate(inputs):
         if item is None:
@@ -120,6 +128,10 @@ def sloped_mask(inputs:list):
     return tuple(inputs)
 
 def divisable_2d(inputs: list, permute=True):
+    """
+    make the input divisable by 32 in H and W dimension
+    it is to ensure UNet doesnot get error in skip connection
+    """
 
     for idx, item in enumerate(inputs):
         if item is None:
@@ -127,7 +139,6 @@ def divisable_2d(inputs: list, permute=True):
             continue
 
         b, c, orih, oriw, s = inputs[idx].shape
-        # print(f"{orih} {oriw}")
         
         if orih%32!=0 or oriw%32!=0:
             newh = math.ceil(orih/32)*32
@@ -299,55 +310,54 @@ class Batch_data():
         res = [self.outputs.negative_main, self.outputs.negative_pancreas]
         self.outputs.negative_main, self.outputs.negative_pancreas = permute_2d(res,slice_limit=slice_limit)
 
-    """
-    label adjustment
-    """
-    def label_adjustments(self, label_main, label_pancreas):
-        # import pdb;pdb.set_trace()
-        if label_main is not None:
-            ## make pancreas mask range in [0, 1]
-            max_label = (label_main).max()
-            min_label = (label_main).min()
-            if min_label==max_label:
-                max_label = 1.
-            # logger.info(max_label)
-            label_main = label_main/max_label
-            #### if we allow soft label for BCE and DCE?
-            # label_main = torch.where((label_main>=0.2), 1., 0.) 
+   
+    def label_adjustments(self, 
+                          label_main: MetaTensor, 
+                          label_pancreas: MetaTensor,
+                          ):
+        """
+        label adjustment do the following, please watch carefully
+        - norm label_main and label_pancreas to range [0,1]
+        - align the shape of label_main and label_pancreas by interpolating label_pancreas
+        - add main mask to pancreas mask
+        """
+        ### make the mask range in [0, 1] (pancreas mask may range differently)
+        if not args.enable_sdf and label_main is not None:
+                
+                max_label = (label_main).max()
+                min_label = (label_main).min()
+                if min_label==max_label:
+                    max_label = 1.
+                
+                label_main = label_main/max_label
 
         if label_pancreas is not None:
-            ## make pancreas mask range in [0, 1]
             max_label = (label_pancreas).max()
             min_label = (label_pancreas).min()
             if min_label==max_label:
                 max_label = 1.
-            # logger.info(max_label)
+            
             label_pancreas = label_pancreas/max_label
 
-            """
-            reject totalsegmentator output if overlap with PNET is smaller than 0.5
-            """
-            # intersect = torch.where((label_pancreas>0)&(label_main>0), 1., 0.).sum()
-            # intersect_rate = intersect/label_main.sum()
+        ### reject totalsegmentator output if overlap with PNET is smaller than 0.5
+        # intersect = torch.where((label_pancreas>0)&(label_main>0), 1., 0.).sum()
+        # intersect_rate = intersect/label_main.sum()
 
-            # if intersect_rate<0.5:
-                ## pancreas have very few interset with the marked tumor. reject the pancreas mask
-                # label_pancreas = torch.zeros_like(label_pancreas)
+        # if intersect_rate<0.5:
+            ## pancreas have very few interset with the marked tumor. reject the pancreas mask
+            # label_pancreas = torch.zeros_like(label_pancreas)
             
-            """
-            sometimes the shape of label_pancreas and that of pnet are not identical
-            """
-            if label_main is not None:
-                _, _, hp, wp, sp = label_pancreas.shape
-                _, _, ht, wt, st = label_main.shape
+            
+        ### sometimes the shape of label_pancreas and that of pnet are not identical
+        if label_pancreas is not None and label_main is not None:
+            _, _, hp, wp, sp = label_pancreas.shape
+            _, _, ht, wt, st = label_main.shape
 
-                if hp!=ht or wp!=wt or sp!=st:
-                    print(f"[!!! Warning] pancreas shape different from pnet: {label_pancreas.shape} {label_main.shape}")
-                    label_pancreas = F.interpolate(label_pancreas, size=(ht, wt, st), mode="trilinear", align_corners=False)
+            if hp!=ht or wp!=wt or sp!=st:
+                logger.info(f"[!!! Warning] pancreas shape different from pnet: {label_pancreas.shape} {label_main.shape}")
+                label_pancreas = F.interpolate(label_pancreas, size=(ht, wt, st), mode="trilinear", align_corners=False)
 
-        """
-        get weighting of the sample and adjust pancreas mask
-        """
+        ### get weighting of the sample and adjust pancreas mask
         if label_main is not None and label_pancreas is not None:
             # intersect_rate_tumor, intersect_rate_pancreas, sum_rate_tumor, sum_rate_pancreas = calc_slicewise_intersect(label_pancreas=label_pancreas, 
             #                                                                         label_main=label_main)
@@ -375,7 +385,8 @@ class Batch_data():
             # # self.slice_wt_pancreas = self.slice_wt_pancreas / self.slice_wt_pancreas.sum() * self.slice_wt_pancreas.shape[-1]
 
             #### add tumor to pancreas
-            label_pancreas = torch.where((label_pancreas==0)&(label_main>0), label_main, label_pancreas)
+            label_main_sigmoid = torch.sigmoid(label_main) if args.enable_sdf else label_main
+            label_pancreas = torch.where((label_pancreas==0)&(label_main_sigmoid>0), label_main_sigmoid, label_pancreas)
             #### if we allow soft label for BCE and DCE?
             # label_pancreas = torch.where((label_pancreas>=0.2), 1., 0.)
 
@@ -384,7 +395,8 @@ class Batch_data():
 
     def process(self, batch_data: list, with_gt: str):
         """
-        this part of logic is hard to be automatic! 
+        parse the dataloader sample from list to member variables
+        NOTE: this part of logic is hard to be automatic! 
         please modify it by hand every time you change dataloader!
         e.g., after changing get_negative_sample, with_slice_ids, etc.
 
@@ -411,6 +423,16 @@ class Batch_data():
         self.labels.negative, self.labels.negative_pancreas = self.label_adjustments(label_main=self.labels.negative, label_pancreas=self.labels.negative_pancreas)
         if not args.enable_sdf:
             self.get_sloped_masks()
+        else:
+            ## the sdf GT are in the range of [-20,20]
+            ## we downsample it to [-10,10] by /2
+            res = [self.labels.main, self.labels.negative]
+            for item in res:
+                if item is not None:
+                    item = torch.clamp(item, min=-10., max=10.)
+            self.labels.main, self.labels.negative = res
+            pass
+
         self.divisable_2d()
 
     def __getitem__(self, key):

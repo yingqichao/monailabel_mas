@@ -115,7 +115,7 @@ def get_roi(img: MetaTensor):
     input shape should be C, H, W, S, without batch!
     """
     if args.enable_sdf:
-        img = F.sigmoid(img)
+        img = torch.sigmoid(img)
 
     collapsed_mask = img[0]
     # Find the first and last indices in each dimension where the sum is >= threshold
@@ -123,9 +123,10 @@ def get_roi(img: MetaTensor):
     w_sum = collapsed_mask.sum(dim=(0, 2))
     s_sum = collapsed_mask.sum(dim=(0, 1))
 
-    h_indices = torch.nonzero(h_sum >= args.min_tumor_size_required).squeeze()
-    w_indices = torch.nonzero(w_sum >= args.min_tumor_size_required).squeeze()
-    s_indices = torch.nonzero(s_sum >= args.min_tumor_size_required).squeeze()
+    thresh = args.min_tumor_size_required
+    h_indices = torch.nonzero(h_sum >= thresh).squeeze()
+    w_indices = torch.nonzero(w_sum >= thresh).squeeze()
+    s_indices = torch.nonzero(s_sum >= thresh).squeeze()
 
     # Get the first and last indices for each dimension
     h_min, h_max = h_indices[0].item(), h_indices[-1].item()

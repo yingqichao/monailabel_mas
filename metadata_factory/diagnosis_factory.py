@@ -113,7 +113,7 @@ class DiagnosisFactory():
         loss_meta = 0
         for key in self.meta_key_words:
             loss_meta += self.bce_with_logit_loss(meta[key], labels_meta[key])
-            meta[key] = F.sigmoid(meta[key])
+            meta[key] = torch.sigmoid(meta[key])
 
         loss_aux += loss_meta #/len(self.meta_key_words)
         loss_aux += loss_G

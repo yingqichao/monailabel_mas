@@ -37,7 +37,7 @@ if args.enable_sdf:
     from modified_monai.losses.sdf_dice import DiceLoss
 else:
     from modified_monai.losses.focal_loss import FocalLoss
-    from monai.losses.dice import DiceLoss
+    from modified_monai.losses.dice import DiceLoss
 
 class LossFactory():
 
@@ -59,7 +59,12 @@ class LossFactory():
         self.loss_per_sample = {}
 
 
-    def classificate_positive_negative_slices(self, loss: torch.Tensor, info: str, output_classification: MetaTensor, labels: MetaTensor, hyperparam=0.1,
+    def classificate_positive_negative_slices(self, 
+                                              loss: torch.Tensor, 
+                                              info: str, 
+                                              output_classification: MetaTensor, 
+                                              labels: MetaTensor, 
+                                              hyperparam=0.1,
                                               slices: slice=None):
         """
         Calculate slice-wise binary classification loss (whether the slice contain pnet)
@@ -82,7 +87,7 @@ class LossFactory():
             output_classification = output_classification[slices]
             labels = labels[..., slices]
 
-        indices_main = torch.sum(labels if not args.enable_sdf else F.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+        indices_main = torch.sum(labels if not args.enable_sdf else torch.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
 
         class_labels = indices_main[..., None].float()
         loss_class: torch.Tensor = self.class_loss(output_classification, class_labels)
@@ -93,9 +98,18 @@ class LossFactory():
         return loss, info
 
 
-    def slicewise_segment(self, loss: torch.Tensor, info: str, outputs: MetaTensor, labels: MetaTensor, labels_pancreas: MetaTensor=None,
-                                signature="main", hyperparam=1., loss_fn=None, slicewise_weight=None,
-                                slices: slice=None):
+    def slicewise_segment(self, 
+                          loss: torch.Tensor, 
+                          info: str, 
+                          outputs: MetaTensor, 
+                          labels: MetaTensor, 
+                          labels_pancreas: MetaTensor=None,
+                          signature="main", 
+                          hyperparam=1., 
+                          loss_fn=None, 
+                          slicewise_weight=None,
+                          slices: slice=None, 
+                          use_dice_loss: bool = True):
         """
         Calculate slice-wise seg loss based on improved focal loss, dce loss (and bce loss)
 
@@ -124,13 +138,13 @@ class LossFactory():
                 slicewise_weight = slicewise_weight[slices]
 
         slices_sum = outputs.shape[-1]
-        indices_pancreas = torch.sum(labels if not args.enable_sdf else F.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required
+        indices_pancreas = torch.sum(labels if not args.enable_sdf else torch.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required
         loss_seg: torch.Tensor = 0
         # min_required_slice, valid_slice = slices_sum//2, 0
         for i in range(slices_sum):
             slice_w = slicewise_weight[i] if slicewise_weight is not None else 1
             pred, target = outputs[..., i:i+1], labels[..., i:i+1]
-            if indices_pancreas[i]:
+            if use_dice_loss and indices_pancreas[i]:
                 loss_seg += 1*self.seg_loss(pred, target)*slice_w
                
             loss_seg += self.focal_masked_loss(pred, target, weight=labels_pancreas[..., i:i+1])*slice_w
@@ -162,7 +176,7 @@ class LossFactory():
          - info: updated info
 
         """
-        outputs_idx = F.sigmoid(outputs_idx)
+        outputs_idx = torch.sigmoid(outputs_idx)
         l1_loss: torch.Tensor = self.l1_loss(outputs_idx, labels_idx)
         loss += l1_loss
         info += f",    idx: {l1_loss.item():.4f}"

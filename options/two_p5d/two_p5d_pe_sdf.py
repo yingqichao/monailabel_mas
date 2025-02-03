@@ -4,7 +4,7 @@ class Args:
     general
     """
     mode: str = "2p5d_pe"                           ## 2d, 2p5d or 3d
-    pretrain: str = None 
+    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth"  
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_sdf"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
@@ -23,7 +23,7 @@ class Args:
     """
     task related
     """
-    min_tumor_size_required: int = 10
+    min_tumor_size_required: int = 20
     hyperparam_negative: float = 0.2
     norm_intensity: bool = True
     """

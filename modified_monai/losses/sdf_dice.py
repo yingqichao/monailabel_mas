@@ -142,26 +142,26 @@ class DiceLoss(_Loss):
         if self.sigmoid:
             input = torch.sigmoid(input)
 
-        target_one_hot = torch.where(target>0.5, 1., 0.)
-        input_one_hot = torch.where(input>0.5, 1., 0.)
-        target = torch.where(target_one_hot==input_one_hot, 0, target)
-        input = torch.where(target_one_hot==input_one_hot, 0, input)
+        # target_one_hot = torch.where(target>0.5, 1., 0.)
+        # input_one_hot = torch.where(input>0.5, 1., 0.)
+        # target = torch.where(target_one_hot==input_one_hot, 0, target)
+        # input = torch.where(target_one_hot==input_one_hot, 0, input)
 
         n_pred_ch = input.shape[1]
-        if self.softmax:
-            if n_pred_ch == 1:
-                warnings.warn("single channel prediction, `softmax=True` ignored.")
-            else:
-                input = torch.softmax(input, 1)
+        # if self.softmax:
+        #     if n_pred_ch == 1:
+        #         warnings.warn("single channel prediction, `softmax=True` ignored.")
+        #     else:
+        #         input = torch.softmax(input, 1)
 
-        if self.other_act is not None:
-            input = self.other_act(input)
+        # if self.other_act is not None:
+        #     input = self.other_act(input)
 
-        if self.to_onehot_y:
-            if n_pred_ch == 1:
-                warnings.warn("single channel prediction, `to_onehot_y=True` ignored.")
-            else:
-                target = one_hot(target, num_classes=n_pred_ch)
+        # if self.to_onehot_y:
+        #     if n_pred_ch == 1:
+        #         warnings.warn("single channel prediction, `to_onehot_y=True` ignored.")
+        #     else:
+        #         target = one_hot(target, num_classes=n_pred_ch)
 
         if not self.include_background:
             if n_pred_ch == 1:

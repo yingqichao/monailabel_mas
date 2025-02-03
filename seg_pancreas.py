@@ -250,7 +250,7 @@ class seg_pancreas_base():
 
             # if get_local_rank() == 0:
             # import pdb;pdb.set_trace()
-            self.plot_results(idx_test, interval=1, suffix="_test", rank=str(get_local_rank()))
+            self.plot_results(idx_test, interval=1, suffix=f"_{args.signature}_test", rank=str(get_local_rank()))
             # dist.barrier()
         # except Exception as e:
         #         logger.warn(e)
@@ -291,7 +291,7 @@ class seg_pancreas_base():
             self.preprocessing_with_labels(batch_data, mode=args.EVAL)
 
             self.inference_for_validation()
-            self.plot_results(idx_val, interval=5, rank=str(get_local_rank()))
+            self.plot_results(idx_val, interval=5, suffix=f"_{args.signature}_eval", rank=str(get_local_rank()))
                 
             
         result_metrices: Dict[str, Dict[str, float]] = self.metric_factory.get_epoch_metrics(period=args.EVAL)
@@ -415,7 +415,7 @@ class seg_pancreas_base():
 
                 start_time=time.time()
 
-                self.plot_results(idx_train, interval=20, suffix="_train", rank=str(get_local_rank()))
+                self.plot_results(idx_train, interval=20, suffix=f"_{args.signature}_train", rank=str(get_local_rank()))
                 
             
 
@@ -486,7 +486,7 @@ class seg_pancreas_base():
                         batch_data: list = [item.to(device) for item in batch_data]
                         self.preprocessing_with_labels(batch_data, mode=args.EVAL)
                         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_train)
-                        self.plot_results_2d(idx_train, interval=1, suffix=f"_train_all_{ckpt_base}", rank=str(get_local_rank()),
+                        self.plot_results_2d(idx_train, interval=1, suffix=f"_{args.signature}_train_all_{ckpt_base}", rank=str(get_local_rank()),
                                              save_niftii=True)
                     # except Exception as e:
                     #     logger.info(f"An error occurred: {e}")
@@ -499,7 +499,7 @@ class seg_pancreas_base():
                         self.preprocessing_with_labels(batch_data, mode=args.EVAL)
                         # logger.info("start inference")
                         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_val)
-                        self.plot_results_2d(idx_val, interval=1, suffix=f"_val_all_{ckpt_base}" , rank=str(get_local_rank()),
+                        self.plot_results_2d(idx_val, interval=1, suffix=f"_{args.signature}_val_all_{ckpt_base}" , rank=str(get_local_rank()),
                                              save_niftii=True)
                     # except Exception as e:
                         # logger.info(f"An error occurred: {e}")
@@ -511,7 +511,7 @@ class seg_pancreas_base():
                         batch_data: list = [item.to(device) for item in batch_data]
                         self.preprocessing(batch_data)
                         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_test)
-                        self.plot_results_2d(idx_test, interval=1, suffix=f"_test_all_{ckpt_base}", rank=str(get_local_rank()),
+                        self.plot_results_2d(idx_test, interval=1, suffix=f"_{args.signature}_test_all_{ckpt_base}", rank=str(get_local_rank()),
                                              save_niftii=True)
                     # except Exception as e:
                         # logger.info(f"An error occurred: {e}")
@@ -547,25 +547,6 @@ class seg_pancreas_base():
         name = os.path.join(log_image_dir, filename)
         logger.info('\nsaving results in nitfi: ' + name)
         writer.write(name)
-
-    # ## deprecated
-    # def plot_results_3d(self, idx, epoch, suffix="", interval=100, batch_slicing=slice(None, None, 1), rank=""):
-
-    #     log_image_dir = os.path.join(args.dataset_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")
-    #     os.makedirs(log_image_dir, exist_ok=True)
-
-    #     name = os.path.join(log_image_dir, f"{epoch}_{idx}_{args.mode}_{args.model}_{args.signature}_{rank}.{args.img_ext}")
-    #     # import pdb;pdb.set_trace()
-    #     if idx % interval == 0:
-    #         # random_slices_idx = [np.random.randint(0,self.batch_data.inputs.shape[-1]) for _ in range(4)]
-    #         ori_img = self.batch_data.inputs.main.as_tensor()[..., batch_slicing].permute(3, 0, 1, 2)
-    #         images = stitch_images(
-    #             postprocess(ori_img),
-    #             *[postprocess_overlay(img=ori_img, mask=v[..., batch_slicing].permute(3, 0, 1, 2)) for v in self.batch_data if v is not None],
-    #             img_per_row=1
-    #         )
-    #         logger.info('\nsaving sample: ' + name)
-    #         images.save(name)
 
 
     def plot_results_2d(self, idx, suffix="", interval=1, batch_slicing=slice(None, None, 1), rank="", 

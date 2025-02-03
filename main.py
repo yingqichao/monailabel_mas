@@ -110,6 +110,10 @@ elif args.mode=="2p5d_pe":
     from seg_pancreas_2p5d_pe import seg_pancreas_2p5d_pe
     pancreas_module = seg_pancreas_2p5d_pe()
     print("seg_pancreas_2p5d_pe created")
+elif args.mode=="2p5d_pe_sdf":
+    from seg_pancreas_2p5d_pe_sdf import seg_pancreas_2p5d_pe
+    pancreas_module = seg_pancreas_2p5d_pe()
+    print("seg_pancreas_2p5d_pe_sdf created")
 elif args.mode=="3d_ddpm":
     from seg_pancreas_ddpm import seg_pancreas_ddpm
     pancreas_module = seg_pancreas_ddpm()
