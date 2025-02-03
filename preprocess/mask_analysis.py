@@ -53,15 +53,22 @@ if __name__ == "__main__":
         w_min, w_max = w_indices[0].item(), w_indices[-1].item()
         s_min, s_max = s_indices[0].item(), s_indices[-1].item()
 
+        if h_max-h_min<=8:
+            logger_debug.info(f"not enough h: {h_max} {h_min}")
+        if w_max-w_min<=8:
+            logger_debug.info(f"not enough w: {w_max} {w_min}")
+        if s_max-s_min<=8:
+            logger_debug.info(f"not enough s: {s_max} {s_min}")
+        assert (h_max-h_min>8) and (w_max-w_min>8) and (s_max-s_min>8), "consider delete sample"
         return (h_min, h_max), (w_min, w_max), (s_min, s_max)
 
     
 
     image_dirs = [
-        "/raid/datasets/origin/Mask_A",
-        "/raid/datasets/207_mask_part",
-        # "/raid/datasets/184file/images_A",
-        # "/raid/datasets/207file/images_A2",
+        # "/raid/datasets/origin/Mask_A",
+        # "/raid/datasets/207_mask_part",
+        "/raid/datasets/origin_SDF_nitfi_normed",
+        "/raid/datasets/207_mask_part_SDF_nifti_normed",
         ]
     out_dirs = [
         "/raid/datasets/207_mask_part_SDF_nifti_normed",
@@ -80,6 +87,7 @@ if __name__ == "__main__":
             mask = nib.load(filepath)
             
             mask = torch.from_numpy(mask.get_fdata()[None])
+            mask = torch.sigmoid(mask)
             try:
                 get_roi(img=mask)
             except Exception as e:

@@ -123,7 +123,7 @@ def get_roi(img: MetaTensor):
     w_sum = collapsed_mask.sum(dim=(0, 2))
     s_sum = collapsed_mask.sum(dim=(0, 1))
 
-    thresh = args.min_tumor_size_required
+    thresh = 10 #args.min_tumor_size_required
     h_indices = torch.nonzero(h_sum >= thresh).squeeze()
     w_indices = torch.nonzero(w_sum >= thresh).squeeze()
     s_indices = torch.nonzero(s_sum >= thresh).squeeze()

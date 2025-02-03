@@ -385,7 +385,7 @@ class Batch_data():
             # # self.slice_wt_pancreas = self.slice_wt_pancreas / self.slice_wt_pancreas.sum() * self.slice_wt_pancreas.shape[-1]
 
             #### add tumor to pancreas
-            label_main_sigmoid = torch.sigmoid(label_main) if args.enable_sdf else label_main
+            label_main_sigmoid = torch.where(torch.sigmoid(label_main)>0.5, 1., 0.) if args.enable_sdf else label_main
             label_pancreas = torch.where((label_pancreas==0)&(label_main_sigmoid>0), label_main_sigmoid, label_pancreas)
             #### if we allow soft label for BCE and DCE?
             # label_pancreas = torch.where((label_pancreas>=0.2), 1., 0.)

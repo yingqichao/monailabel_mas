@@ -139,23 +139,39 @@ class LossFactory():
 
         slices_sum = outputs.shape[-1]
         indices_pancreas = torch.sum(labels if not args.enable_sdf else torch.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required
-        loss_seg: torch.Tensor = 0
-        # min_required_slice, valid_slice = slices_sum//2, 0
-        for i in range(slices_sum):
-            slice_w = slicewise_weight[i] if slicewise_weight is not None else 1
-            pred, target = outputs[..., i:i+1], labels[..., i:i+1]
-            if use_dice_loss and indices_pancreas[i]:
-                loss_seg += 1*self.seg_loss(pred, target)*slice_w
-               
-            loss_seg += self.focal_masked_loss(pred, target, weight=labels_pancreas[..., i:i+1])*slice_w
+        true_indices = torch.nonzero(indices_pancreas, as_tuple=True)[0].tolist()
+        K = len(indices_pancreas)
+        ### ideally we want num of pos/neg slices as 1:1
+        slices_num_required = min(slices_sum, 2*max(8,K))
+        num_samples = max(0, slices_num_required - K)
+        if num_samples > 0:
+            # Get indices where mask is False
+            false_indices = torch.nonzero(~indices_pancreas, as_tuple=True)[0]
+            # Randomly sample without replacement
+            perm = torch.randperm(false_indices.size(0))
+            sampled_false = false_indices[perm[:num_samples]].tolist()
+        else:
+            sampled_false = []
+        final_indices = true_indices + sampled_false
 
-        loss_seg /= slices_sum #(valid_slice+1e-6)
-        loss_seg += hyperparam*loss_seg
+        loss_seg: torch.Tensor = 0
+        if len(true_indices)>0:
+            loss_dice = 1*self.seg_loss(input=outputs[..., true_indices], 
+                                        target=labels[..., true_indices])
+            loss_seg += 1*loss_dice
+            info += f",    {signature}/dice: {loss_dice.item():.4f}"
+
+        loss_focal = self.focal_masked_loss(input=outputs[..., final_indices], 
+                                           target=labels[..., final_indices], 
+                                           weight=labels_pancreas[..., final_indices])
+        loss_seg += 1*loss_focal
+        info += f",    {signature}/focal: {loss_focal.item():.4f}"
+
+        loss_seg *= hyperparam
 
         ### aggregate to total loss
         loss += loss_seg
-        info += f",    {signature}: {loss_seg.item():.4f}"
-
+        
         return loss, info
     
 

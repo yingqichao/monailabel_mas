@@ -162,8 +162,13 @@ class DataFactory():
             "464A.nii.gz", "465A.nii.gz", "467A.nii.gz", 
             "468A.nii.gz", "469A.nii.gz",
         }
+        tumor_too_small_dataset = {
+            "434A.nii.gz", "454A.nii.gz", "79A.nii.gz"
+        }
         for filename in filenames:
-            if filename in kpi_dataset:
+            if filename in tumor_too_small_dataset:
+                logger.info(f"{filename} is inside the set tumor_too_small_dataset. skip!")
+            elif filename in kpi_dataset:
                 images_val.append(os.path.join(self.image_dir, filename))
                 segs_val.append(os.path.join(self.mask_dir, filename))
                 segs_pancreas_val.append(os.path.join(self.mask_pancreas_dir, filename))

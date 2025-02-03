@@ -305,8 +305,8 @@ class seg_pancreas_base():
             self.best_metric_epoch = self.epoch
             if get_local_rank()==0:
                 model_name = f"best_{args.mode}_{args.model}_{args.signature}_{self.best_metric:.5f}_{self.best_metric_epoch}.pth"
-                log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)
-
+                log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, args.signature)
+                os.makedirs(log_ckpt_dir, exist_ok=True)
                 self.model_factory.save_model(log_ckpt_dir, model_name, epoch=self.epoch, torch_save=True)
 
                 logger.info("saved new best metric model")
@@ -429,7 +429,8 @@ class seg_pancreas_base():
     
     def on_train_epoch_end(self):
 
-        log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)                   ### force save training model
+        log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, args.signature)                   ### force save training model
+        os.makedirs(log_ckpt_dir, exist_ok=True)
         model_name = f"best_{args.mode}_{args.model}_{args.signature}_forcesave_{self.epoch}.pth"   
         if self.epoch % args.val_interval == (args.val_interval-1):
             self.model_factory.save_model(log_ckpt_dir, model_name, epoch=self.epoch)
@@ -457,7 +458,7 @@ class seg_pancreas_base():
 
     @torch.no_grad()
     def visualize_all_predictions(self):
-            log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)
+            # log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)
             ckpts_list = args.pretrain
             # [
             #     "best_2d_default_ds_gpu2_no_panc_pred_448_64_forcesave_69.pth",
