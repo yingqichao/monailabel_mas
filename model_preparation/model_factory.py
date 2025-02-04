@@ -144,7 +144,7 @@ class ModelFactory():
             # self.val_mode_engine = ds_engine.module
             # logger.info("deepspeed INFERENCE engine created.")
             # return self.val_mode_engine
-            log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)
+            log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, args.signature)
             self.model = self.model_engine_to_module(log_ckpt_dir=log_ckpt_dir, tag=tag)
 
 
@@ -183,10 +183,16 @@ class ModelFactory():
 
 
     def load_model(self, torch_load=False, tag=None):
+        """
+        loading training model
+        NOTE this function would be only triggered on init (loading training model from init_deepspeed_engine(mode="train"))
+        model loading in eval is not handled by this function !!!
+        """
         if tag is None:
             tag = args.pretrain
 
-        load_path = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, tag)
+        ### NOTE: removed arg.mode to enable cross-mode data loading
+        load_path = os.path.join(args.dataset_basedir, "monai_ckpt", tag)
         logger.info(f"loading pretrain from: {load_path}")
         ckpt_loaded = False
         if torch_load or not args.enable_deepspeed:

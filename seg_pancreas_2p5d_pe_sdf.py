@@ -80,7 +80,7 @@ import torch.nn.functional as F
 import deepspeed
 from deepspeed import DeepSpeedEngine
 from torch.amp import autocast, GradScaler
-from typing import Union, Tuple, List
+from typing import Union, Tuple, List, Dict
 from modified_monai.metrics.dce import compute_iou
 from options.base_args import Args
 from utils.util import OrderedYaml, get_local_rank
@@ -189,7 +189,6 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
     @torch.enable_grad()
     def inference_for_training(self):
         self.model_factory.model.train()
-        loss_aggregate = 0
         
         input_images = [
             self.batch_data.inputs.main,
@@ -216,7 +215,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         num_samples = 2 if (args.get_negative_sample>0 and (self.global_training_step % 3 == 2)) else 1
         if num_samples>1:
             logger.info(f"RANK {get_local_rank()} training with negative sample in this iteration ... ")
-
+        losses: Dict[str, float] = None
         for idx in range(num_samples):
             """
             input image and zero, predict pancreas
@@ -229,7 +228,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             NOTE:
                 each one pass we will backward the loss. so do not aggregate the losses !!!
             """
-            loss_aggregate, info, outputs_main, outputs_pancreas = self.one_pass(
+            losses, info, outputs_main, outputs_pancreas = self.one_pass(
                                                 inputs_list=[input_images[idx], None],
                                                 labels_list=[labels_main[idx], None], 
                                                 labels_pancreas_list=[labels_pancreas[idx], None], 
@@ -248,7 +247,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                 if args.enable_sdf:
                     ## transform the SDF label into binary
                     self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
-                loss_main, info_main = loss_aggregate, info
+                loss_main, info_main = losses["main"], info
             else:
                 self.batch_data.outputs.negative_main = self.post_trans(outputs_main)
                 
@@ -279,7 +278,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                                            period=args.TRAIN,
                                            outputs={"main": self.batch_data.outputs.main},
                                            labels={"main": self.batch_data.labels.main},
-                                           losses={"main": loss_main.item()},
+                                           losses=losses,
                                            valid_inference_slices={"main": self.valid_inference_slices},
                                            )
 
@@ -498,7 +497,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             """
             segmenting PNET loss (containing classify pos and neg)
             """
-            loss, info = self.loss_factory.slicewise_segment(loss=loss, info=info, 
+            loss, info, (loss_dice, loss_focal) = self.loss_factory.slicewise_segment(loss=loss, info=info, 
                                                 outputs=outputs_main, 
                                                 labels=positive_labels, 
                                                 labels_pancreas=positive_pancreas_labels,
@@ -522,7 +521,11 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         else:
             self.model_factory.scaler.scale(loss_aggregate).backward() 
 
-        return loss_aggregate, info, outputs_main, None #outputs_pancreas
+        losses: Dict[str, float] = {}
+        losses["main"] = loss_aggregate.item()
+        losses["dice"] = loss_dice.item()
+        losses["focal"] = loss_focal.item()
+        return losses, info, outputs_main, None #outputs_pancreas
 
 
     # @torch.enable_grad()

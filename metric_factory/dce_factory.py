@@ -26,6 +26,7 @@ from utils.util import OrderedYaml, get_local_rank
 from modified_monai.metrics.dce import DCE
 from typing import Dict, List
 from modified_monai.metrics.dce import compute_iou
+from metric_factory.hd_asd_jaccard import compute_3d_metrics, compute_jaccard
 
 logger: logging.Logger = seg_pancreas_argparse.logger
 logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
@@ -158,7 +159,7 @@ class MetricFactory():
             result_metrices[k]["length"]  = len(result_metrices[k]["per_sample"])
             result_metrices[k]["average"] /= result_metrices[k]["length"]
 
-        logger.info(f"[dce factory] got samples {result_metrices['main']['length']}. kpi: {result_metrices['main']['average']}")
+        logger.info(f"[dce factory] got samples {result_metrices['main']['length']}. Dice: {result_metrices['main']['average']}  HD95 {result_metrices['hd95']['average']:.4f} jac {result_metrices['jaccard']['average']:.4f} ASD {result_metrices['asd']['average']:.4f}")
 
         return result_metrices
 
@@ -169,6 +170,9 @@ class MetricFactory():
         """
         update metric of a sample, store it in self.metrices_per_sample
         EXAMPLE: provide the inputs as follows: filename <str>, outputs {'main': Tensor}, labels {'main': Tensor}
+        e.g., 
+            outputs={"main": self.batch_data.outputs.main},
+            labels={"main": self.batch_data.labels.main},
         """
         for k, v_label in labels.items():
             if filename not in self.metrices_per_sample:
@@ -194,11 +198,20 @@ class MetricFactory():
                                             y=v_metric, 
                                             ignore_empty=False,
                                             get_intersect=True)
+                ## HD, HD95, ASD
+                metrics = compute_3d_metrics(v_pred_metric, v_metric, voxelspacing=(1,1,1))
+                jaccard = compute_jaccard(v_pred_metric, v_metric)
             
                 ## result stored in self.metrices_per_sample
-                updated_metrices = {"main": Dce.item(), "main_intersect": Intersect.item()}
+                updated_metrices = {"main": Dce.item(), 
+                                    "main_intersect": Intersect.item(),
+                                    "hd":  metrics['hd'].item(),
+                                    "hd95":  metrics['hd95'].item(),
+                                    "asd":  metrics['asd'].item(),
+                                    "jaccard": jaccard.item(),
+                                    }
                 
-                logger.info(f"RANK {get_local_rank()}: PNET: DCE {Dce.item()} Intersect {Intersect.item()}") 
+                logger.info(f"RANK {get_local_rank()}: PNET: DCE {Dce.item():.4f} Intersect {Intersect.item():.4f} HD95 {metrics['hd95'].item():.4f} jac {jaccard.item():.4f} ASD {metrics['asd'].item():.4f}") 
 
             ### UPDATE LOSSES
             if losses is not None:                                                                   

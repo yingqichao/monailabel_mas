@@ -155,6 +155,8 @@ class LossFactory():
         final_indices = true_indices + sampled_false
 
         loss_seg: torch.Tensor = 0
+        loss_dice: torch.Tensor = 0
+        loss_focal: torch.Tensor = 0
         if len(true_indices)>0:
             loss_dice = 1*self.seg_loss(input=outputs[..., true_indices], 
                                         target=labels[..., true_indices])
@@ -172,7 +174,7 @@ class LossFactory():
         ### aggregate to total loss
         loss += loss_seg
         
-        return loss, info
+        return loss, info, (loss_dice, loss_focal)
     
 
     @torch.enable_grad()

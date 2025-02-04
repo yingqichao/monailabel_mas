@@ -431,7 +431,6 @@ class Batch_data():
                 if item is not None:
                     item = torch.clamp(item, min=-10., max=10.)
             self.labels.main, self.labels.negative = res
-            pass
 
         self.divisable_2d()
 
