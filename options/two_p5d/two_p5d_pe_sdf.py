@@ -4,7 +4,7 @@ class Args:
     general
     """
     mode: str = "2p5d_pe_sdf"                           ## 2d, 2p5d or 3d
-    pretrain: str = "2p5d_pe_sdf/best_2p5d_pe_default_2p5d_448_forcesave_231.pth"  
+    pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth"    ## as baseline
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_sdf"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)

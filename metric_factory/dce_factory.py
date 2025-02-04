@@ -108,7 +108,11 @@ class MetricFactory():
 
         self.metrices_per_sample: Dict[str, MetricSample] = {}
         self.metric_function = {
-            "main": DCE(include_background=True, reduction="mean", get_not_nans=False)
+            "main",
+            "hd",
+            "hd95",
+            "asd",
+            "jaccard",
         }
         # if args.pancreas:
         #     self.metric_function["pancreas"] = DCE(include_background=True, reduction="mean", get_not_nans=False)
@@ -141,13 +145,13 @@ class MetricFactory():
                                     "average": 0, 
                                     "length" : 0,
                                     "per_sample": {}
-                            } for k in self.metric_function.keys()
+                            } for k in self.metric_function
                         }
 
         for filename, metrice_sample in self.metrices_per_sample.items():
             metrice_sample: MetricSample
             if metrice_sample.period==period:
-                for k in self.metric_function.keys():
+                for k in self.metric_function:
                     ## get the latest metric of each samle
                     if k not in metrice_sample.metrices:
                         logger.info(f"metric_sample {filename} does not have metric named {k}!")
@@ -155,7 +159,7 @@ class MetricFactory():
                         result_metrices[k]["average"] += metrice_sample.metrices[k][-1]              ## get the last metric for calculation. the list maintains kpis for previous epochs
                         result_metrices[k]["per_sample"][filename] = metrice_sample
 
-        for k in self.metric_function.keys():
+        for k in self.metric_function:
             result_metrices[k]["length"]  = len(result_metrices[k]["per_sample"])
             result_metrices[k]["average"] /= result_metrices[k]["length"]
 

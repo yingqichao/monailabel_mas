@@ -373,10 +373,10 @@ class seg_pancreas_base():
         ## for debug to ensure eval and test have no bug
         # logger.info("PRE-EVAL...")
         # if args.pretrain is not None:
-        #     self.eval_loop(epoch="Debug")
+        # self.eval_loop()
         # # dist.barrier()
         # logger.info("PRE-TESTING...")
-        # self.test_loop(epoch=-1)
+        # self.test_loop()
     
 
         for epoch in range(args.num_epoch):
