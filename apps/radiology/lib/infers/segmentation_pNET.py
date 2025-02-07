@@ -76,7 +76,7 @@ from monai.transforms import (
 )
 from tqdm import tqdm
 # from seg_pancreas_2p5d import (seg_pancreas_2p5d, Batch_data)
-from seg_pancreas_2p5d_pe import (seg_pancreas_2p5d_pe, Batch_data)
+from seg_pancreas_2p5d_pe_sdf import (seg_pancreas_2p5d_pe, Batch_data)
 from seg_pancreas import seg_pancreas_base
 from multiprocessing import freeze_support
 import threading

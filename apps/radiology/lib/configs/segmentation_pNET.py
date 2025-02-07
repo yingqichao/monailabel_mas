@@ -39,7 +39,7 @@ from modified_monai.nets.util import (
 )
 from seg_pancreas import seg_pancreas_base
 # from seg_pancreas_2p5d import (seg_pancreas_2p5d, Args)
-from seg_pancreas_2p5d_pe import (seg_pancreas_2p5d_pe, Args)
+from seg_pancreas_2p5d_pe_sdf import (seg_pancreas_2p5d_pe, Args)
 logger = logging.getLogger(__name__)
 
 

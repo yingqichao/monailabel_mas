@@ -393,8 +393,8 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
         data = rescale_nifti(img=data, new_scale=new_scale, original_scale=original_scale, filename=filename)
         label_pancreas = rescale_nifti(img=label_pancreas, new_scale=new_scale, original_scale=original_scale, filename=filename)
-        if labels_main is not None:
-            labels_main = rescale_nifti(img=labels_main, new_scale=new_scale, original_scale=original_scale, filename=filename)
+        # if labels_main is not None:
+            # labels_main = rescale_nifti(img=labels_main, new_scale=new_scale, original_scale=original_scale, filename=filename)
 
         (h_min, h_max), (w_min, w_max), (s_min, s_max) = get_roi(img=label_pancreas[0])
         h_center, w_center, s_center = (h_min+h_max)//2, (s_min+s_max)//2, (s_min+s_max)//2
@@ -441,7 +441,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         self.batch_data.outputs.main = self.post_trans(pred_main)
         self.batch_data.labels.pancreas = label_pancreas
         if labels_main is not None:
-            self.batch_data.labels.main = labels_main
+            self.batch_data.labels.main = self.post_trans(labels_main)
         self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
                           name=f"{filename}.{args.img_ext}")
 
