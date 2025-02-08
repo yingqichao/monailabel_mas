@@ -341,12 +341,24 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         #### check if we can get the GT for debugging
         label_data = copy.deepcopy(data)
         mask_path_list = label_data["image"].split("/")
-        mask_path_list[-2] = "Mask_A"
+
+        #### mask_path_list from -3 to -1: datasetname, maskname, imagename
+        #### three options for maskname: Mask_A, Mask_A_golden, Mask_A_golden_SDF_nifti_normed
+        if "207file" in mask_path_list[-3]:
+            maskname = "Mask_A_golden"
+        else:
+            maskname = "Mask_A"
+        if args.enable_sdf:
+            mask_path_list[-2] = maskname
+        else:
+            mask_path_list[-2] = maskname + "_SDF_nifti_normed"
+        
         label_data["image"] = "/".join(mask_path_list)
         if os.path.exists(label_data["image"]):
             logger.info(f"[lib.infers.SegmentationPNET] we found the GT of {data['image']} as {label_data['image']}. loading it for debugging...")
-            pre_transforms = self.pre_transforms_mask(label_data)
-            label_data = self.run_pre_transforms(label_data, pre_transforms)
+            if not args.enable_sdf:
+                pre_transforms = self.pre_transforms_mask(label_data)
+                label_data = self.run_pre_transforms(label_data, pre_transforms)
         else:
             logger.info(f"[lib.infers.SegmentationPNET] we did not find the GT of {data['image']}...")
             label_data = None

@@ -6,7 +6,8 @@ class Args:
     pretrain: str = "2p5d_448_sdf/best_2p5d_pe_sdf_default_2p5d_448_sdf_forcesave_59.pth"    ## as baseline
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_sdf"                  ## signature for experiment
-    dataset_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"               ## base dir for storage (depending on host)
+    dataset_basedir: str = "/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
+    model_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"
     strict_load: bool = True
     """
     workflow related

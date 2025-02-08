@@ -8,6 +8,7 @@ class Args:
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_sdf"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
+    model_basedir: str = "/raid"
     strict_load: bool = True
     """
     workflow related

@@ -305,7 +305,7 @@ class seg_pancreas_base():
             self.best_metric_epoch = self.epoch
             if get_local_rank()==0:
                 model_name = f"best_{args.mode}_{args.model}_{args.signature}_{self.best_metric:.5f}_{self.best_metric_epoch}.pth"
-                log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, args.signature)
+                log_ckpt_dir = os.path.join(args.base_dir, "monai_ckpt", args.mode, args.signature)
                 os.makedirs(log_ckpt_dir, exist_ok=True)
                 self.model_factory.save_model(log_ckpt_dir, model_name, epoch=self.epoch, torch_save=True)
 
@@ -429,7 +429,7 @@ class seg_pancreas_base():
     
     def on_train_epoch_end(self):
 
-        log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, args.signature)                   ### force save training model
+        log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode, args.signature)                   ### force save training model
         os.makedirs(log_ckpt_dir, exist_ok=True)
         model_name = f"best_{args.mode}_{args.model}_{args.signature}_forcesave_{self.epoch}.pth"   
         if self.epoch % args.val_interval == (args.val_interval-1):
@@ -458,7 +458,7 @@ class seg_pancreas_base():
 
     @torch.no_grad()
     def visualize_all_predictions(self):
-            # log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)
+            # log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
             ckpts_list = args.pretrain
             # [
             #     "best_2d_default_ds_gpu2_no_panc_pred_448_64_forcesave_69.pth",
@@ -472,7 +472,7 @@ class seg_pancreas_base():
                 model loading
                 """
                 print(f"working for model: {ckpt_path}")
-                # load_path = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, ckpt)
+                # load_path = os.path.join(args.model_basedir, "monai_ckpt", args.mode, ckpt)
                 # logger.info(f"loading pretrain from: {load_path}")
                 # data = torch.load(load_path, map_location=f'{device}')
                 # self.model.load_state_dict(data, strict=False)
@@ -524,7 +524,7 @@ class seg_pancreas_base():
             metatensor = metatensor[0]
 
         if log_image_dir is None:
-            log_image_dir_default = os.path.join(args.dataset_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")
+            log_image_dir_default = os.path.join(args.model_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")
             log_image_dir = log_image_dir_default
         os.makedirs(log_image_dir, exist_ok=True)
         ### get file name 
@@ -555,7 +555,7 @@ class seg_pancreas_base():
         
         ### create dir if non-exist
         if log_image_dir is None:
-            log_image_dir_default = os.path.join(args.dataset_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")
+            log_image_dir_default = os.path.join(args.model_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")
             log_image_dir = log_image_dir_default
         os.makedirs(log_image_dir, exist_ok=True)
 

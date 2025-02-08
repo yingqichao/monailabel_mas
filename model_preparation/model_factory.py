@@ -144,11 +144,13 @@ class ModelFactory():
             # self.val_mode_engine = ds_engine.module
             # logger.info("deepspeed INFERENCE engine created.")
             # return self.val_mode_engine
-            log_ckpt_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode, args.signature)
+            log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
             self.model = self.model_engine_to_module(log_ckpt_dir=log_ckpt_dir, tag=tag)
 
 
-    def model_engine_to_module(self, log_ckpt_dir, tag="Inference.pth"):
+    def model_engine_to_module(self, log_ckpt_dir, tag=None):
+        if tag is None:
+            tag = f"{args.signature}/Inference.pth"
         logger.info(f"model_engine_to_module: {log_ckpt_dir} {tag}")
 
         from deepspeed.utils.zero_to_fp32 import convert_zero_checkpoint_to_fp32_state_dict
@@ -192,7 +194,7 @@ class ModelFactory():
             tag = args.pretrain
 
         ### NOTE: removed arg.mode to enable cross-mode data loading
-        load_path = os.path.join(args.dataset_basedir, "monai_ckpt", tag)
+        load_path = os.path.join(args.model_basedir, "monai_ckpt", tag)
         logger.info(f"loading pretrain from: {load_path}")
         ckpt_loaded = False
         if torch_load or not args.enable_deepspeed:
@@ -206,7 +208,7 @@ class ModelFactory():
                 logger.warn(f"loading ckpt from pytorch failed: {load_path}")
         else:
             try:
-                load_dir = os.path.join(args.dataset_basedir, "monai_ckpt", args.mode)
+                load_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
                 _, self.client_sd = self.model.load_checkpoint(load_dir=load_dir, tag=tag)
                 if 'step' in self.client_sd:
                     self.epoch = self.client_sd['step']

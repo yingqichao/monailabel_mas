@@ -101,7 +101,7 @@ class DataFactory():
 
         self.image_dir = os.path.join(self.base_dir, 'images_A')
         if args.enable_sdf:
-            self.mask_dir = os.path.join(args.dataset_basedir, "datasets/origin_SDF_nitfi_normed")
+            self.mask_dir = os.path.join(self.base_dir, "origin_SDF_nifti_normed")
         else:
             self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
         # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
@@ -187,9 +187,9 @@ class DataFactory():
         for filename in kpi_dataset_val:
             images_val.append(os.path.join(args.dataset_basedir, "datasets/207file/images_A2", filename))
             if args.enable_sdf:
-                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207_mask_part_SDF_nifti_normed", filename))
+                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207file/Mask_A_golden_SDF_nifti_normed", filename))
             else:
-                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207_mask_part", filename))
+                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207file/Mask_A_golden", filename))
             segs_pancreas_val.append(os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation", filename))
 
         

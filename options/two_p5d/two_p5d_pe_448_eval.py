@@ -7,7 +7,8 @@ class Args:
     pretrain: str = "best_2p5d_pe_default_2p5d_448_forcesave_231.pth" #[]"best_2p5d_default_2p5d_448_forcesave_29.pth"                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448"                  ## signature for experiment
-    dataset_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"               ## base dir for storage (depending on host)
+    dataset_basedir: str = "/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host), will be called with base_dir+"monai_ckpt" or base_dir+"datasets"
+    model_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"
     strict_load: bool = True
     """
     workflow related

@@ -7,7 +7,8 @@ class Args:
     pretrain: str = ""                           ## checkpoint name
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448"                  ## signature for experiment
-    dataset_basedir: str = "/raid"               ## base dir for storage (depending on host)
+    dataset_basedir: str = "/raid"               ## base dir for storage (depending on host), will be called by dataset_basedir+"datasets"
+    model_basedir: str = "/raid"               ## base dir for storage (depending on host), will be called by dataset_basedir+"monai_ckpt"
     strict_load: bool = False
     """
     workflow related
