@@ -96,29 +96,32 @@ class DataFactory():
         self.negative_iter = None
 
         self.test_sample_interval = 10
+        self.file_format=".nii.gz"
         base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin")
-        self.base_dir = base_dir_default #if base_dir is None else base_dir
+        self.training_image_dir = base_dir_default #if base_dir is None else base_dir
 
-        self.image_dir = os.path.join(self.base_dir, 'images_A')
+        ###### training materials
+        ### GET IMAGE
+        self.image_dir = os.path.join(self.training_image_dir, f'images_{args.phase}')
+
+        ### GET MASK
+        self.mask_dir = os.path.join(self.training_image_dir, f'Mask_{args.phase}')
         if args.enable_sdf:
-            self.mask_dir = os.path.join(self.base_dir, "origin_SDF_nifti_normed")
-        else:
-            self.mask_dir = os.path.join(self.base_dir, 'Mask_A')
+            self.mask_dir = self.mask_dir + "_SDF_nifti_normed"
         # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
 
-        mask_pancreas_dir_default = os.path.join(args.dataset_basedir, "datasets/425_origin_organ_segmentation")
-        self.mask_pancreas_dir = mask_pancreas_dir_default #if mask_pancreas_dir is None else mask_pancreas_dir
-
-        self.file_format=".nii.gz"
+        ### GET organ (here pancreas) MASK
+        mask_pancreas_dir_default = os.path.join(self.training_image_dir, f"{args.phase}_hrt_kid_liv_pan")
+        self.mask_pancreas_dir = mask_pancreas_dir_default
         
         self.image_test_dir=[
-                os.path.join(args.dataset_basedir, "datasets/184file/images_A"),
-                os.path.join(args.dataset_basedir, "datasets/207file/images_A2"),
+                os.path.join(args.dataset_basedir, f"datasets/184file/images_{args.phase}"),
+                os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}"),
             ]
         
         self.mask_pancreas_test_dir = [
-            os.path.join(args.dataset_basedir, "datasets/184_origin_organ_segmentation"),
-            os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation"),
+            os.path.join(args.dataset_basedir, f"datasets/184file/{args.phase}_hrt_kid_liv_pan"),
+            os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan"),
         ]
 
         
@@ -137,34 +140,32 @@ class DataFactory():
         Z_location, remove_set = self.get_Z_location()
         Z_location: Dict[str, str]
         remove_set: set
-        # import pdb;pdb.set_trace()
+        
+        ### SPLIT origin INTO TRAINING and KPI DATASET
         filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_dir, f"*{self.file_format}"))])
-        filenames = list(filter(lambda x: x in set(Z_location.keys()) and x not in remove_set, filenames))
-
+        filenames = list(filter(lambda x: x in set(Z_location.keys()) and x not in remove_set, filenames))    ## remove files that are not in Z_location or in remove_set
         images = [os.path.join(self.image_dir, filename) for filename in filenames]
         segs = [os.path.join(self.mask_dir, filename) for filename in filenames]
-        # split_index = math.ceil(len(segs) * args.train_rate)
-        # images_train, images_val, segs_train, segs_val = images[:split_index], images[split_index:], segs[:split_index], segs[split_index:]
-        # ## pancreas mask
         segs_pancreas = [os.path.join(self.mask_pancreas_dir, filename) for filename in filenames]
         assert len(segs_pancreas)==len(segs), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
         # segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
         images_train, images_val, segs_train, segs_val = [], [], [], []
         segs_pancreas_train, segs_pancreas_val = [], []
         kpi_dataset = {
-            # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
-            "428A.nii.gz", "432A.nii.gz", "433A.nii.gz", 
-            "434A.nii.gz", "436A.nii.gz", "437A.nii.gz", 
-            "439A.nii.gz", "442A.nii.gz", "444A.nii.gz",
-            "447A.nii.gz", "450A.nii.gz", "451A.nii.gz", 
-            "453A.nii.gz", "455A.nii.gz", "457A.nii.gz", 
-            "459A.nii.gz", "460A.nii.gz", "462A.nii.gz",
-            "464A.nii.gz", "465A.nii.gz", "467A.nii.gz", 
-            "468A.nii.gz", "469A.nii.gz",
+            "428", "432", "433", 
+            "434", "436", "437", 
+            "439", "442", "444",
+            "447", "450", "451", 
+            "453", "455", "457", 
+            "459", "460", "462",
+            "464", "465", "467", 
+            "468", "469",
         }
+        kpi_dataset = {item+f"{args.phase}.{self.file_format}" for item in kpi_dataset}
         tumor_too_small_dataset = {
-            "434A.nii.gz", "454A.nii.gz", "79A.nii.gz"
+            "434", "454", "79"
         }
+        tumor_too_small_dataset = {item+f"{args.phase}.{self.file_format}" for item in tumor_too_small_dataset}
         for filename in filenames:
             if filename in tumor_too_small_dataset:
                 logger.info(f"{filename} is inside the set tumor_too_small_dataset. skip!")
@@ -177,23 +178,24 @@ class DataFactory():
                 segs_train.append(os.path.join(self.mask_dir, filename))
                 segs_pancreas_train.append(os.path.join(self.mask_pancreas_dir, filename))
 
+        ### ADDITIONALLY ADDING KPI DATASET FROM TEST (GOLDEN)
         kpi_dataset_val = {
             # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
             "122_A2_0.nii.gz", "129_A2_0.nii.gz", "173_A2_0.nii.gz", "197_A2_0.nii.gz", "214_A2_0.nii.gz",
             "123_A2_0.nii.gz", "144_A2_0.nii.gz", "174_A2_0.nii.gz", "201_A2_0.nii.gz", "215_A2_0.nii.gz",
             "124_A2_0.nii.gz", "160_A2_0.nii.gz", "182_A2_0.nii.gz", "203_A2_0.nii.gz", "218_A2_0.nii.gz",
             "128_A2_0.nii.gz", "166_A2_0.nii.gz", "195_A2_0.nii.gz", "207_A2_0.nii.gz", "223_A2_0.nii.gz",
+        } if args.phase=="A" else {
+
         }
         for filename in kpi_dataset_val:
-            images_val.append(os.path.join(args.dataset_basedir, "datasets/207file/images_A2", filename))
+            images_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}", filename))
             if args.enable_sdf:
-                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207file/Mask_A_golden_SDF_nifti_normed", filename))
+                segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden_SDF_nifti_normed", filename))
             else:
-                segs_val.append(os.path.join(args.dataset_basedir, "datasets/207file/Mask_A_golden", filename))
-            segs_pancreas_val.append(os.path.join(args.dataset_basedir, "datasets/207_origin_organ_segmentation", filename))
+                segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden", filename))
+            segs_pancreas_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan", filename))
 
-        
-        ## support a list of seg as masks: pancreas, tumor, etc.
         segs_train_list, segs_val_list = [], []
         segs_train_list.append(segs_train[:])
         segs_val_list.append(segs_val[:])
@@ -202,8 +204,8 @@ class DataFactory():
             segs_val_list.append(segs_pancreas_val[:])
 
 
+        ### PREPARING TEST DATASET
         if self.image_test_dir is not None:
-            ###### testing
             images_test = []
             segs_pancreas_test = []
             segs_test_list = []

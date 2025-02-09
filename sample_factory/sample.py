@@ -199,15 +199,15 @@ class Batch_data():
 
         out_dirs = {
             args.TEST: [
-                os.path.join(args.dataset_basedir, "datasets/184file_heart_kidney_liver/location_and_intensity.txt"),
-                os.path.join(args.dataset_basedir, "datasets/207file_heart_kidney_liver/location_and_intensity.txt"),
+                os.path.join(args.dataset_basedir, f"datasets/184file/{args.phase}_hrt_kid_liv_pan/location_and_intensity.txt"),
+                os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan/location_and_intensity.txt"),
             ],
             args.TRAIN: [
-                os.path.join(args.dataset_basedir, "datasets/origin_heart_kidney_liver/location_and_intensity.txt"),
+                os.path.join(args.dataset_basedir, f"datasets/origin/{args.phase}_hrt_kid_liv_pan/location_and_intensity.txt"),
             ],
             args.EVAL: [
-                os.path.join(args.dataset_basedir, "datasets/origin_heart_kidney_liver/location_and_intensity.txt"),
-                os.path.join(args.dataset_basedir, "datasets/207file_heart_kidney_liver/location_and_intensity.txt"),
+                os.path.join(args.dataset_basedir, f"datasets/origin/{args.phase}_hrt_kid_liv_pan/location_and_intensity.txt"),
+                os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan/location_and_intensity.txt"),
             ]
         }
         self.key_organs = {'heart','spleen','kidney_left','kidney_right','pancreas'}
@@ -534,7 +534,7 @@ def get_closest_distance(self, mask: torch.Tensor, k_size: int):
 if __name__ == "__main__":
     # batch = Batch_data()
     # Read the CSV file, treating the first row as the header
-    csv_name = os.path.join(args.dataset_basedir, "datasets/origin_heart_kidney_liver/location_and_intensity.txt"),
+    csv_name = os.path.join(args.dataset_basedir, f"datasets/origin/{args.phase}_hrt_kid_liv_pan/location_and_intensity.txt"),
             
     df = pd.read_csv(csv_name)
 

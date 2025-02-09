@@ -382,9 +382,9 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         self.batch_data.inputs.main = data
         self.batch_data.labels.pancreas = label_pancreas
         if labels_main is not None:
-            self.batch_data.labels.main = labels_main
-        self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
-                          name=f"{filename}_origin.{args.img_ext}")
+            self.batch_data.labels.main = self.post_trans(labels_main)
+        # self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
+        #                   name=f"{filename}_origin.{args.img_ext}")
 
 
         ###### rescale niftii and prepare roi from pancreas mask
@@ -440,8 +440,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         self.batch_data.inputs.main = data
         self.batch_data.outputs.main = self.post_trans(pred_main)
         self.batch_data.labels.pancreas = label_pancreas
-        if labels_main is not None:
-            self.batch_data.labels.main = self.post_trans(labels_main)
+            
         self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
                           name=f"{filename}.{args.img_ext}")
 

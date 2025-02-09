@@ -356,9 +356,8 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
         label_data["image"] = "/".join(mask_path_list)
         if os.path.exists(label_data["image"]):
             logger.info(f"[lib.infers.SegmentationPNET] we found the GT of {data['image']} as {label_data['image']}. loading it for debugging...")
-            if not args.enable_sdf:
-                pre_transforms = self.pre_transforms_mask(label_data)
-                label_data = self.run_pre_transforms(label_data, pre_transforms)
+            pre_transforms = self.pre_transforms_mask(label_data)
+            label_data = self.run_pre_transforms(label_data, pre_transforms)
         else:
             logger.info(f"[lib.infers.SegmentationPNET] we did not find the GT of {data['image']}...")
             label_data = None

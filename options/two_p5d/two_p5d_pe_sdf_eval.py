@@ -9,6 +9,7 @@ class Args:
     dataset_basedir: str = "/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     model_basedir: str = "/media/yingqichao/T7/monailabel/apps/radiology/model"
     strict_load: bool = True
+    phase: str = "A"
     """
     workflow related
     """

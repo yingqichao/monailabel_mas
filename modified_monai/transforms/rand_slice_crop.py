@@ -207,6 +207,8 @@ class RandSpatialCrop(Randomizable, Crop):
         self.new_scale = new_scale
         self.downscale_2d = downscale_2d
 
+        self.image_type: str = "image"
+
 
     def pad(self, img: MetaTensor):
         """
@@ -385,7 +387,7 @@ class RandSpatialCrop(Randomizable, Crop):
 
         img_list.append(img_neg)
 
-        if self.state_dict[self.image_name]["occurence"]==0 and self.with_slice_ids:     ## 0 stands for loading image, not mask
+        if self.image_type=="mask" and self.with_slice_ids:     ## 0 stands for loading image, not mask
             slice_id = torch.ones((1),device=img.device)*((rnd_begin[-1])/img_size[-1])
             img_list.append(slice_id)
 
@@ -561,7 +563,7 @@ class RandSpatialCrop(Randomizable, Crop):
 
         img_list.append(img_main)
 
-        if self.state_dict[self.image_name]["occurence"]==0 and self.with_slice_ids:         ## 0 stands for loading image, not mask
+        if self.image_type=="mask" and self.with_slice_ids:         ## 0 stands for loading image, not mask
             slice_id = torch.ones((1),device=img.device)*(rnd_begin[-1]/img_size[-1])
             img_list.append(slice_id)
 
@@ -576,14 +578,22 @@ class RandSpatialCrop(Randomizable, Crop):
         # img = img.float()
         self.image_full_name: str = img.meta["filename_or_obj"]
         skip_rescale_nifti = False
-        if "SDF" in self.image_full_name:
-            ## represents SDF pNET label
-            logger.info(f"[Skip rescale nifti] {self.image_full_name}")
-            skip_rescale_nifti = True
-
+        self.image_type = "image"
         self.image_name: str = os.path.basename(self.image_full_name)
         if self.image_name not in self.state_dict.keys():
-            self.state_dict[self.image_name] = {"occurence": 0}
+            self.state_dict[self.image_name] = {}
+
+        ### GET IMAGE TYPE and preprocess: image or mask or organs
+        if "Mask" in self.image_full_name:
+            self.image_type = "mask"
+            ## represents SDF pNET label
+            if "SDF" in self.image_full_name:
+                logger.info(f"[Skip rescale nifti] {self.image_full_name}")
+                skip_rescale_nifti = True
+        elif "hrt_kid_liv_pan" in self.image_full_name:
+            self.image_type = "organs"
+            img = torch.where(img==7, 1., 0.)
+
 
         img_list = []
 
@@ -618,8 +628,6 @@ class RandSpatialCrop(Randomizable, Crop):
         if self.get_negative>0:
             img_list = self.get_negative_image(img=img, img_list=img_list)
         
-        # print(f"length of img_list: {len(img_list)} when is_rnd_setter is {is_rnd_setter}")
-        self.state_dict[self.image_name]["occurence"] += 1
         return img_list
     
 

@@ -27,7 +27,7 @@ if __name__ == "__main__":
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler("./sdf_207_mask_part.log", mode='w')
+    file_handler = logging.FileHandler("./sdf_origin_V.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
@@ -73,13 +73,13 @@ if __name__ == "__main__":
     
 
     image_dirs = [
-        # "/raid/datasets/origin/Mask_A",
-        "/raid/datasets/207_mask_part",
+        "/raid/datasets/origin/Mask_V",
+        # "/raid/datasets/207_mask_part",
         # "/raid/datasets/184file/images_A",
         # "/raid/datasets/207file/images_A2",
         ]
     out_dirs = [
-        "/raid/datasets/207_mask_part_SDF_nifti_normed",
+        "/raid/datasets/origin/Mask_V_SDF_nifti_normed",
         # "/raid/datasets/184file_SDF_nitfi_normed",
         # "/raid/datasets/207file_SDF_nitfi_normed"
         ]

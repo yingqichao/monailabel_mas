@@ -4,12 +4,14 @@ class Args:
     general
     """
     mode: str = "2p5d_pe_sdf"                           ## 2d, 2p5d or 3d
-    pretrain: str = "2p5d_448_sdf/best_2p5d_pe_sdf_default_2p5d_448_sdf_forcesave_17.pth"    ## as baseline
+    ## previous: 17
+    pretrain: str = "2p5d_448_sdf/best_2p5d_pe_sdf_default_2p5d_448_sdf_forcesave_137.pth"    
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_448_sdf"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     model_basedir: str = "/raid"
     strict_load: bool = True
+    phase: str = "A"
     """
     workflow related
     """

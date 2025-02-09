@@ -10,6 +10,7 @@ class Args:
     dataset_basedir: str = "/raid"               ## base dir for storage (depending on host), will be called by dataset_basedir+"datasets"
     model_basedir: str = "/raid"               ## base dir for storage (depending on host), will be called by dataset_basedir+"monai_ckpt"
     strict_load: bool = False
+    phase: str = "A"
     """
     workflow related
     """
