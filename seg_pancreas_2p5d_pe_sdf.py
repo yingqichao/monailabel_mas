@@ -169,6 +169,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                                            period=args.EVAL,
                                            outputs={"main": self.batch_data.outputs.main},
                                            labels={"main": self.batch_data.labels.main},
+                                           labels_pancreas=self.batch_data.labels.pancreas,
                                            valid_inference_slices={"main": self.valid_inference_slices},
                                            )
 
@@ -278,6 +279,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                                            period=args.TRAIN,
                                            outputs={"main": self.batch_data.outputs.main},
                                            labels={"main": self.batch_data.labels.main},
+                                           labels_pancreas=self.batch_data.labels.pancreas,
                                            losses=losses,
                                            valid_inference_slices={"main": self.valid_inference_slices},
                                            )

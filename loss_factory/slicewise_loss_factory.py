@@ -138,36 +138,43 @@ class LossFactory():
                 slicewise_weight = slicewise_weight[slices]
 
         slices_sum = outputs.shape[-1]
-        indices_pancreas = torch.sum(labels if not args.enable_sdf else torch.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required
-        true_indices = torch.nonzero(indices_pancreas, as_tuple=True)[0].tolist()
+        indices_main = torch.sum(labels if not args.enable_sdf else torch.sigmoid(labels), dim=tuple(range(labels.dim()-1)))>args.min_tumor_size_required
+        true_indices = torch.nonzero(indices_main, as_tuple=True)[0].tolist()
+        indices_pancreas = torch.sum(labels_pancreas, dim=tuple(range(labels_pancreas.dim()-1)))>args.min_tumor_size_required
+        pancreas_indices = torch.nonzero(indices_pancreas, as_tuple=True)[0].tolist()
         K = len(indices_pancreas)
-        ### ideally we want num of pos/neg slices as 1:1
-        slices_num_required = min(slices_sum, 2*max(8,K))
-        num_samples = max(0, slices_num_required - K)
-        if num_samples > 0:
-            # Get indices where mask is False
-            false_indices = torch.nonzero(~indices_pancreas, as_tuple=True)[0]
-            # Randomly sample without replacement
-            perm = torch.randperm(false_indices.size(0))
-            sampled_false = false_indices[perm[:num_samples]].tolist()
-        else:
-            sampled_false = []
-        final_indices = true_indices + sampled_false
+        # ### ideally we want num of pos/neg slices as 1:1
+        # slices_num_required = min(slices_sum, 2*max(8,K))
+        # num_samples = max(0, slices_num_required - K)
+        # if num_samples > 0:
+        #     # Get indices where mask is False
+        #     false_indices = torch.nonzero(~indices_pancreas, as_tuple=True)[0]
+        #     # Randomly sample without replacement
+        #     perm = torch.randperm(false_indices.size(0))
+        #     sampled_false = false_indices[perm[:num_samples]].tolist()
+        # else:
+        #     sampled_false = []
+        final_indices = pancreas_indices #+ sampled_false
 
-        loss_seg: torch.Tensor = 0
-        loss_dice: torch.Tensor = 0
-        loss_focal: torch.Tensor = 0
+        loss_seg: torch.Tensor = torch.Tensor([0]).to(outputs.device)
+        loss_dice: torch.Tensor = torch.Tensor([0]).to(outputs.device)
+        loss_focal: torch.Tensor = torch.Tensor([0]).to(outputs.device)
         if len(true_indices)>0:
             loss_dice = 1*self.seg_loss(input=outputs[..., true_indices], 
                                         target=labels[..., true_indices])
             loss_seg += 1*loss_dice
             info += f",    {signature}/dice: {loss_dice.item():.4f}"
+        else:
+            logger.info(f"RANK {get_local_rank()} ERROR in GT: {torch.sum(labels if not args.enable_sdf else torch.sigmoid(labels), dim=tuple(range(labels.dim()-1)))}")
 
         loss_focal = self.focal_masked_loss(input=outputs[..., final_indices], 
                                            target=labels[..., final_indices], 
                                            weight=labels_pancreas[..., final_indices])
         loss_seg += 1*loss_focal
         info += f",    {signature}/focal: {loss_focal.item():.4f}"
+
+        # if loss_focal.item()>2:
+        # import pdb;pdb.set_trace()
 
         loss_seg *= hyperparam
 

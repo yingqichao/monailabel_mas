@@ -416,6 +416,7 @@ class RandSpatialCrop(Randomizable, Crop):
         rnd_begin = [0, 0, 0]
         ## for x-y, crop a random size within original shape and required roi size
         ## and then interpolate to the roi size
+        bbx = []
 
         for idx in range(3):      
             """
@@ -423,14 +424,14 @@ class RandSpatialCrop(Randomizable, Crop):
             the np.random.randint part is a perturbation
             """
             idx_start, idx_end, idx_center, interval = idx_info[columns[idx]]
-            
-            rnd_center = np.random.randint(idx_start, idx_end+1)
+            bbx.append((idx_start,idx_end))
+            rnd_center = np.random.randint(idx_center-args.Z_size//6, idx_center+1*args.Z_size//6)
             
             rnd_begin[idx] = rnd_center-self.output_size[idx]//2
             
             rnd_begin[idx] = min(img_size[idx]-self.output_size[idx], rnd_begin[idx])
             rnd_begin[idx] = max(0, rnd_begin[idx])
-
+        logger.info(f"RANK {get_local_rank()} {self.image_full_name} Cropped: {rnd_begin} Bbx: {bbx}")
         return rnd_begin
     
 
@@ -517,7 +518,6 @@ class RandSpatialCrop(Randomizable, Crop):
                                 rnd_begin[2]:rnd_begin[2]+self.output_size[2]
                                 ]
 
-                # logger.info(f"RANK {get_local_rank()}  {self.image_full_name} Cropped: {rnd_begin}")
                 ###### provably synchronized  
                 # print("----------")
                 # print(img_size)

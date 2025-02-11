@@ -169,7 +169,7 @@ class MetricFactory():
 
 
     def update_metrics(self, filename: str, period: str, outputs: Dict[str, MetaTensor], 
-                       labels: Dict[str, MetaTensor], losses: Dict[str, float]=None, 
+                       labels: Dict[str, MetaTensor], labels_pancreas: MetaTensor, losses: Dict[str, float]=None, 
                        valid_inference_slices: Dict[str, slice]=None):
         """
         update metric of a sample, store it in self.metrices_per_sample
@@ -191,9 +191,11 @@ class MetricFactory():
             if valid_slices is not None:
                 v_pred = v_pred[..., valid_slices]
                 v_label = v_label[..., valid_slices]
+                v_pancreas = labels_pancreas[..., valid_slices]
 
             v_label = torch.where(v_label>0.5, 1., 0.)  ## convert soft label to hard
-            indices_main = torch.sum(v_label, dim=tuple(range(v_label.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
+            
+            indices_main = torch.sum(v_pancreas, dim=tuple(range(v_pancreas.dim()-1)))>args.min_tumor_size_required ## exceeds 10 pixels
             v_metric = v_label[..., indices_main]
             v_pred_metric = v_pred[..., indices_main]
             
@@ -216,7 +218,9 @@ class MetricFactory():
                                     }
                 
                 logger.info(f"RANK {get_local_rank()}: PNET: DCE {Dce.item():.4f} Intersect {Intersect.item():.4f} HD95 {metrics['hd95'].item():.4f} jac {jaccard.item():.4f} ASD {metrics['asd'].item():.4f}") 
-
+            else:
+                logger.info(f"RANK {get_local_rank()}: PNET: GET DCE ERROR please check...") 
+            
             ### UPDATE LOSSES
             if losses is not None:                                                                   
                 updated_losses = losses

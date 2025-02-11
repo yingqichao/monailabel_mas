@@ -421,17 +421,19 @@ class Batch_data():
         self.window_adjust(with_gt=with_gt)
         self.labels.main, self.labels.pancreas = self.label_adjustments(label_main=self.labels.main, label_pancreas=self.labels.pancreas)
         self.labels.negative, self.labels.negative_pancreas = self.label_adjustments(label_main=self.labels.negative, label_pancreas=self.labels.negative_pancreas)
+        
         if not args.enable_sdf:
             self.get_sloped_masks()
         else:
             ## the sdf GT are in the range of [-20,20]
             ## we downsample it to [-10,10] by /2
             res = [self.labels.main, self.labels.negative]
-            for item in res:
+            for idx, item in enumerate(res):
                 if item is not None:
-                    item = torch.clamp(item, min=-10., max=10.)
+                    res[idx] = torch.clamp(item, min=-10., max=10.)
             self.labels.main, self.labels.negative = res
 
+        # import pdb;pdb.set_trace()
         self.divisable_2d()
 
     def __getitem__(self, key):

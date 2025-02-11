@@ -27,7 +27,7 @@ if __name__ == "__main__":
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler("./sdf_origin_V.log", mode='w')
+    file_handler = logging.FileHandler("./sdf_origin_V_1.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
@@ -93,29 +93,35 @@ if __name__ == "__main__":
             output_path = os.path.join(out_dir, filename)
 
             logger_debug.info(f"[BEGIN] processing {filepath}...")
-            mask = nib.load(filepath)
-            affine: np.ndarray = mask.affine
-            original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
-            logger_debug.info(f"Scale: {original_scale} -> {new_scale}")
-            
-            mask = mask.get_fdata()[None]
-            ori_shape = mask.shape
-            
-            scale_factor = [o/n for o, n in zip(original_scale, new_scale)]
-            mask = F.interpolate(torch.from_numpy(mask)[None], scale_factor=tuple(scale_factor), mode='trilinear', align_corners=False)
-            mask = torch.where(mask>0.5, 1, 0)[0].numpy()
-            new_shape = mask.shape
-            logger_debug.info(f"Shape: {ori_shape} -> {new_shape}")
+            if os.path.exists(output_path):
+                logger_debug.info(f"already had {output_path}, skip.")
+                continue
+            try:
+                mask = nib.load(filepath)
+                affine: np.ndarray = mask.affine
+                original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
+                logger_debug.info(f"Scale: {original_scale} -> {new_scale}")
+                
+                mask = mask.get_fdata()[None]
+                ori_shape = mask.shape
+                
+                scale_factor = [o/n for o, n in zip(original_scale, new_scale)]
+                mask = F.interpolate(torch.from_numpy(mask)[None], scale_factor=tuple(scale_factor), mode='trilinear', align_corners=False)
+                mask = torch.where(mask>0.5, 1, 0)[0].numpy()
+                new_shape = mask.shape
+                logger_debug.info(f"Shape: {ori_shape} -> {new_shape}")
 
-            # import pdb;pdb.set_trace()
-            normalized_sdf: np.ndarray = compute_sdf(img_gt=mask)[0].astype(float)
+                # import pdb;pdb.set_trace()
+                normalized_sdf: np.ndarray = compute_sdf(img_gt=mask)[0].astype(float)
 
-            affine[0,0] *= (new_scale[0]/abs(affine[0,0]))
-            affine[1,1] *= (new_scale[1]/abs(affine[1,1]))
-            affine[2,2] *= (new_scale[2]/abs(affine[2,2]))
+                affine[0,0] *= (new_scale[0]/abs(affine[0,0]))
+                affine[1,1] *= (new_scale[1]/abs(affine[1,1]))
+                affine[2,2] *= (new_scale[2]/abs(affine[2,2]))
 
-            new_img = nib.Nifti1Image(normalized_sdf, affine)
-            # import pdb;pdb.set_trace()
-            nib.save(new_img, output_path)
-            logger_debug.info(f"[END] saved {output_path}")
+                new_img = nib.Nifti1Image(normalized_sdf, affine)
+                # import pdb;pdb.set_trace()
+                nib.save(new_img, output_path)
+                logger_debug.info(f"[END] saved {output_path}")
+            except Exception as e:
+                logger_debug.info(f"{filepath} has error! {e}")
 

@@ -54,7 +54,7 @@ from argparse import Namespace
 import shutil
 import seg_pancreas_argparse
 from typing import Dict, List, Set
-
+import copy
 from modified_monai.utils.utils import (
     stitch_images, postprocess, copy_layer_params, compute_gaussian, compute_steps_for_sliding_window
 )
@@ -96,7 +96,7 @@ class DataFactory():
         self.negative_iter = None
 
         self.test_sample_interval = 10
-        self.file_format=".nii.gz"
+        self.file_format="nii.gz"
         base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin")
         self.training_image_dir = base_dir_default #if base_dir is None else base_dir
 
@@ -124,6 +124,66 @@ class DataFactory():
             os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan"),
         ]
 
+        #### DEFINE SAMPLES
+        self.use_kpi_dataset = False
+        self.kpi_dataset = {
+            428, 432, 433, 
+            434, 436, 437, 
+            439, 442, 444,
+            447, 450, 451, 
+            453, 455, 457, 
+            459, 460, 462,
+            464, 465, 467, 
+            468, 469,
+        } if self.use_kpi_dataset else {}
+        self.kpi_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.kpi_dataset}
+        self.tumor_too_small_dataset = {
+            434, 454, 79,
+            101, 397, 454,
+        }
+        self.tumor_too_small_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.tumor_too_small_dataset}
+        self.sample_error_dataset = {
+            "A": {
+                274, 87, 36, 69, 85, 111, 112, 116, 127, 184, 193, 205, 257, 271, 441, 443, 449, 
+                231, 166, 284, 34, 72, 107, 351, 370, 376, 383, 385
+            },
+            "V": {
+                6, 227,
+                274, 87, 36, 69, 85, 111, 112, 116, 127, 184, 193, 205, 257, 271, 441, 443, 449, 
+                231, 166, 284, 34, 72, 107, 351, 370, 376, 383, 385
+            }
+        }
+        self.sample_error_dataset["A"] = {str(item)+f"A.{self.file_format}" for item in self.sample_error_dataset["A"]}
+        self.sample_error_dataset["V"] = {str(item)+f"V.{self.file_format}" for item in self.sample_error_dataset["V"]}
+        self.sample_ood_dataset = {
+            1, 8, 9, 10, 23, 25, 33, 40, 42, 48, 49, 55, 56,
+            58, 61, 65, 70, 71, 74, 78, 79, 81, 83, 86, 100,
+            101, 104, 109, 134, 136, 
+            164, 168, 177, 178, 186, 191, 199,
+            208, 226, 228, 232, 234, 240, 244, 249,
+            252, 254, 261, 265, 267, 268, 282, 287, 288, 290, 298, 300,
+            308, 309, 316, 326, 331, 332, 336, 338, 341, 343, 344, 
+            353, 355, 356, 367, 368, 374, 375, 377, 381, 382, 386, 388, 395, 398, 400,
+            401, 403, 404, 405, 414, 419, 427, 429, 430, 431, 434, 440, 445, 446, 448,
+            454, 458, 463, 466, 468,
+        }
+        self.sample_ood_dataset_207 = {
+            
+        }
+        self.sample_ood_dataset_184 = {
+            
+        }
+        self.sample_ood_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset}
+
+        self.kpi_dataset_207 = {
+            # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
+            122, 129, 173, 197, 214,
+            123, 144, 174, 201, 215,
+            124, 160, 182, 203, 218,
+            128, 166, 195, 207, 223,
+        } if args.phase=='A' else {}
+        self.kpi_dataset_207 = {str(item)+f"_{'A2' if args.phase=='A' else 'V'}_0.{self.file_format}" for item in self.kpi_dataset_207}
+
         
 
     def prepare_data_typical_3d(self):
@@ -137,13 +197,23 @@ class DataFactory():
         """
         dataset preparation (train/val dataset all come from Z_location now because some files should not be included.)
         """
-        Z_location, remove_set = self.get_Z_location()
-        Z_location: Dict[str, str]
+        # Z_location, remove_set = self.get_Z_location()
+        # Z_location: Dict[str, str]
         remove_set: set
         
         ### SPLIT origin INTO TRAINING and KPI DATASET
-        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_dir, f"*{self.file_format}"))])
-        filenames = list(filter(lambda x: x in set(Z_location.keys()) and x not in remove_set, filenames))    ## remove files that are not in Z_location or in remove_set
+        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_dir, f"*.{self.file_format}"))])
+        logger.info(f"GOT MASKS: {len(filenames)}")
+        # filenames = list(filter(lambda x: x in set(Z_location.keys()) and x not in remove_set, filenames))    ## remove files that are not in Z_location or in remove_set
+        filenames = list(filter(lambda x: x not in self.sample_ood_dataset, filenames))    ## remove files that are considered ood
+        logger.info(f"REMOVED SAMPLES due to OOD: {self.sample_ood_dataset}. REMAINING: {len(filenames)}")
+        filenames = list(filter(lambda x: x not in self.sample_error_dataset[args.phase], filenames))    ## remove files that are considered ood
+        logger.info(f"REMOVED SAMPLES due to IN DELETE TEXT: {self.sample_error_dataset[args.phase]}. REMAINING: {len(filenames)}")
+        filenames = list(filter(lambda x: x not in self.tumor_too_small_dataset, filenames))    ## remove files that are considered ood
+        logger.info(f"REMOVED SAMPLES due to IN TUMOR TOO SMALL: {self.tumor_too_small_dataset}. REMAINING: {len(filenames)}")
+
+
+        
         images = [os.path.join(self.image_dir, filename) for filename in filenames]
         segs = [os.path.join(self.mask_dir, filename) for filename in filenames]
         segs_pancreas = [os.path.join(self.mask_pancreas_dir, filename) for filename in filenames]
@@ -151,25 +221,14 @@ class DataFactory():
         # segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
         images_train, images_val, segs_train, segs_val = [], [], [], []
         segs_pancreas_train, segs_pancreas_val = [], []
-        kpi_dataset = {
-            "428", "432", "433", 
-            "434", "436", "437", 
-            "439", "442", "444",
-            "447", "450", "451", 
-            "453", "455", "457", 
-            "459", "460", "462",
-            "464", "465", "467", 
-            "468", "469",
-        }
-        kpi_dataset = {item+f"{args.phase}.{self.file_format}" for item in kpi_dataset}
-        tumor_too_small_dataset = {
-            "434", "454", "79"
-        }
-        tumor_too_small_dataset = {item+f"{args.phase}.{self.file_format}" for item in tumor_too_small_dataset}
-        for filename in filenames:
-            if filename in tumor_too_small_dataset:
-                logger.info(f"{filename} is inside the set tumor_too_small_dataset. skip!")
-            elif filename in kpi_dataset:
+
+        
+        for idx, filename in enumerate(filenames):
+            if self.use_kpi_dataset:
+                is_val = filename in self.kpi_dataset
+            else:
+                is_val = idx>0.9*len(filenames)
+            if is_val:
                 images_val.append(os.path.join(self.image_dir, filename))
                 segs_val.append(os.path.join(self.mask_dir, filename))
                 segs_pancreas_val.append(os.path.join(self.mask_pancreas_dir, filename))
@@ -178,17 +237,9 @@ class DataFactory():
                 segs_train.append(os.path.join(self.mask_dir, filename))
                 segs_pancreas_train.append(os.path.join(self.mask_pancreas_dir, filename))
 
-        ### ADDITIONALLY ADDING KPI DATASET FROM TEST (GOLDEN)
-        kpi_dataset_val = {
-            # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
-            "122_A2_0.nii.gz", "129_A2_0.nii.gz", "173_A2_0.nii.gz", "197_A2_0.nii.gz", "214_A2_0.nii.gz",
-            "123_A2_0.nii.gz", "144_A2_0.nii.gz", "174_A2_0.nii.gz", "201_A2_0.nii.gz", "215_A2_0.nii.gz",
-            "124_A2_0.nii.gz", "160_A2_0.nii.gz", "182_A2_0.nii.gz", "203_A2_0.nii.gz", "218_A2_0.nii.gz",
-            "128_A2_0.nii.gz", "166_A2_0.nii.gz", "195_A2_0.nii.gz", "207_A2_0.nii.gz", "223_A2_0.nii.gz",
-        } if args.phase=="A" else {
 
-        }
-        for filename in kpi_dataset_val:
+        ### ADDITIONALLY ADDING KPI DATASET FROM TEST (GOLDEN)
+        for filename in self.kpi_dataset_207:
             images_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}", filename))
             if args.enable_sdf:
                 segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden_SDF_nifti_normed", filename))
@@ -196,6 +247,8 @@ class DataFactory():
                 segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden", filename))
             segs_pancreas_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan", filename))
 
+
+        ### packing seg masks (main, pancreas)
         segs_train_list, segs_val_list = [], []
         segs_train_list.append(segs_train[:])
         segs_val_list.append(segs_val[:])
@@ -213,7 +266,7 @@ class DataFactory():
                 self.image_test_dir = [self.image_test_dir]
 
             for (image_test_dir, mask_pancreas_test_dir) in zip(self.image_test_dir, self.mask_pancreas_test_dir):
-                filenames_test = sorted([os.path.basename(f) for f in glob(os.path.join(image_test_dir, f"*{self.file_format}"))])
+                filenames_test = sorted([os.path.basename(f) for f in glob(os.path.join(image_test_dir, f"*.{self.file_format}"))])
                 images_test += [os.path.join(image_test_dir, filename) for filename in filenames_test]
 
                 ## pancreas mask
@@ -420,8 +473,8 @@ class DataFactory():
         get csv file specifying the filenames and related info, and the txt file specifying samples to exclude
         """
         # csv_path='/raid/datasets/origin/Z_location.csv', remove_list_path="/raid/datasets/origin/delete_samples.txt"
-        csv_path = os.path.join(self.base_dir, "Z_location.csv")
-        remove_list_path = os.path.join(self.base_dir, "delete_samples.txt")
+        csv_path = os.path.join(self.training_image_dir, "Z_location.csv")
+        remove_list_path = os.path.join(self.training_image_dir, "delete_samples.txt")
 
         
         remove_set = None

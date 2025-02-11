@@ -27,7 +27,7 @@ if __name__ == "__main__":
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler("./mask_error.log", mode='w')
+    file_handler = logging.FileHandler("./mask_error_V.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
@@ -67,12 +67,12 @@ if __name__ == "__main__":
     image_dirs = [
         # "/raid/datasets/origin/Mask_A",
         # "/raid/datasets/207_mask_part",
-        "/raid/datasets/origin_SDF_nitfi_normed",
-        "/raid/datasets/207_mask_part_SDF_nifti_normed",
+        "/raid/datasets/origin/Mask_V_SDF_nifti_normed",
+        # "/raid/datasets/207_mask_part_SDF_nifti_normed",
         ]
     out_dirs = [
         "/raid/datasets/207_mask_part_SDF_nifti_normed",
-        "/raid/datasets/184file_SDF_nitfi_normed",
+        # "/raid/datasets/184file_SDF_nitfi_normed",
         # "/raid/datasets/207file_SDF_nitfi_normed"
         ]
 
@@ -83,12 +83,10 @@ if __name__ == "__main__":
         for filename in tqdm(filenames):
             filepath = os.path.join(image_dir, filename) #"/raid/datasets/origin/Mask_A/13A.nii.gz"
             output_path = os.path.join(out_dir, filename)
-
-            mask = nib.load(filepath)
-            
-            mask = torch.from_numpy(mask.get_fdata()[None])
-            mask = torch.sigmoid(mask)
             try:
+                mask = nib.load(filepath)
+                mask = torch.from_numpy(mask.get_fdata()[None])
+                mask = torch.sigmoid(mask)
                 get_roi(img=mask)
             except Exception as e:
                 logger_debug.info(f"[MASK ERROR] {filepath}: {e}")

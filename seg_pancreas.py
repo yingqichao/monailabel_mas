@@ -269,7 +269,7 @@ class seg_pancreas_base():
         change model engine to inference engine
         """
         if args.enable_deepspeed:
-            self.model_factory.switch_to_inference_model(tag="Inference.pth")                        ### Inference.pth is stored during on_train_epoch_end, intentially for model validation.
+            self.model_factory.switch_to_inference_model()                        ### Inference.pth is stored during on_train_epoch_end, intentially for model validation.
 
 
     def eval_loop(self):
@@ -305,7 +305,7 @@ class seg_pancreas_base():
             self.best_metric_epoch = self.epoch
             if get_local_rank()==0:
                 model_name = f"best_{args.mode}_{args.model}_{args.signature}_{self.best_metric:.5f}_{self.best_metric_epoch}.pth"
-                log_ckpt_dir = os.path.join(args.base_dir, "monai_ckpt", args.mode, args.signature)
+                log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode, args.signature)
                 os.makedirs(log_ckpt_dir, exist_ok=True)
                 self.model_factory.save_model(log_ckpt_dir, model_name, epoch=self.epoch, torch_save=True)
 
@@ -452,7 +452,9 @@ class seg_pancreas_base():
         
 
         if self.epoch % args.test_interval == (args.test_interval-1):                                ### trigger testing loop
-            self.test_loop()
+            
+            if (not args.no_eval) and (self.epoch>args.test_epoch_thresh):
+                self.test_loop()
     
 
 

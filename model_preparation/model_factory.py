@@ -110,7 +110,7 @@ class ModelFactory():
         self.model.train()
 
     
-    def switch_to_inference_model(self, tag="Inference.pth"):
+    def switch_to_inference_model(self, tag=None):
         self.init_deepspeed_engine(mode="eval", tag=tag)
         self.model.eval()
 
