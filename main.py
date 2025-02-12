@@ -70,6 +70,7 @@ import argparse
 # with tempfile.TemporaryDirectory() as tempdir:
 import seg_pancreas
 from options.base_args import Args
+from argparse import Namespace
 import seg_pancreas_argparse
 args: Args = seg_pancreas_argparse.args
 

@@ -168,12 +168,14 @@ class DataFactory():
             454, 458, 463, 466, 468,
         }
         self.sample_ood_dataset_207 = {
-            
+            124, 128, 214, 215, 218
         }
         self.sample_ood_dataset_184 = {
             
         }
         self.sample_ood_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset}
+        self.sample_ood_dataset_207 = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset_207}
+        self.sample_ood_dataset_184 = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset_184}
 
         self.kpi_dataset_207 = {
             # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
@@ -222,7 +224,7 @@ class DataFactory():
         images_train, images_val, segs_train, segs_val = [], [], [], []
         segs_pancreas_train, segs_pancreas_val = [], []
 
-        
+        logger.info(f"[DATASET GENERATION] PREPARING TRAINING SET AND EVAL SET FROM 425 (ORIGIN)...")
         for idx, filename in enumerate(filenames):
             if self.use_kpi_dataset:
                 is_val = filename in self.kpi_dataset
@@ -239,7 +241,12 @@ class DataFactory():
 
 
         ### ADDITIONALLY ADDING KPI DATASET FROM TEST (GOLDEN)
+        logger.info(f"[DATASET GENERATION] ADDING 207 GOLDEN SAMPLES INTO EVAL SET...")
         for filename in self.kpi_dataset_207:
+            if filename in self.sample_ood_dataset_207:
+                logger.info(f"SAMPLES is OOD: {filename}. Removed from eval set...")
+                continue
+
             images_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}", filename))
             if args.enable_sdf:
                 segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden_SDF_nifti_normed", filename))
@@ -259,6 +266,7 @@ class DataFactory():
 
         ### PREPARING TEST DATASET
         if self.image_test_dir is not None:
+            logger.info(f"[DATASET GENERATION] PREPARING TEST SET...")
             images_test = []
             segs_pancreas_test = []
             segs_test_list = []
@@ -279,6 +287,7 @@ class DataFactory():
             segs_test_list.append(segs_pancreas_test)
 
 
+        logger.info(f"[DATASET GENERATION] PREPARING DATA LOADERS...")
         if (args.task==args.TRAIN) or (args.task==args.EVAL):
             """
             training data loading. Include data aug
@@ -358,11 +367,17 @@ class DataFactory():
                 pin_memory=True,
                 sampler=train_sampler,
                 drop_last=True,
-                prefetch_factor=1
+                prefetch_factor=2
             )
             # create a validation data loader
             val_ds = ImageDataset(images_val[:], segs_val_list, transform=val_imtrans, seg_transform=val_imtrans)
-            val_loader = DataLoader(val_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
+            val_loader = DataLoader(
+                val_ds, 
+                batch_size=1, 
+                num_workers=2, 
+                pin_memory=torch.cuda.is_available(),
+                prefetch_factor=2
+            )
 
             if self.image_test_dir is not None:
 
@@ -383,7 +398,13 @@ class DataFactory():
                 )
                 # test_ds = ImageDataset(images_test[::self.test_sample_interval], transform=test_imtrans)
                 test_ds = ImageDataset(images_test[::self.test_sample_interval], [item[::self.test_sample_interval] for item in segs_test_list], transform=test_imtrans, seg_transform=test_imtrans)
-                test_loader = DataLoader(test_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
+                test_loader = DataLoader(
+                    test_ds, 
+                    batch_size=1, 
+                    num_workers=2, 
+                    pin_memory=torch.cuda.is_available(),
+                    prefetch_factor=2
+            )
 
         else:
             """
@@ -413,7 +434,7 @@ class DataFactory():
                 # pin_memory=True,
                 sampler=train_sampler,
                 drop_last=True,
-                # prefetch_factor=1,
+                # prefetch_factor=2,
                 collate_fn=pad_list_data_collate
             )
             val_ds = ImageDataset(images_val[::2], [item[::2] for item in segs_val_list], transform=test_imtrans, seg_transform=test_imtrans)
@@ -426,7 +447,7 @@ class DataFactory():
                 # pin_memory=True,
                 sampler=val_sampler,
                 drop_last=True,
-                # prefetch_factor=1,
+                # prefetch_factor=2,
                 collate_fn=pad_list_data_collate
             )
             test_ds = ImageDataset(images_test[::10], [item[::10] for item in segs_test_list], transform=test_imtrans, seg_transform=test_imtrans)
@@ -439,7 +460,7 @@ class DataFactory():
                 # pin_memory=True,
                 sampler=test_sampler,
                 drop_last=True,
-                # prefetch_factor=1,
+                # prefetch_factor=2,
                 collate_fn=pad_list_data_collate
             )
 
@@ -583,10 +604,10 @@ class DataFactory():
     #         pin_memory=True,
     #         sampler=train_sampler,
     #         drop_last=True,
-    #         prefetch_factor=1
+    #         prefetch_factor=2
     #         )
     #     val_ds = ArrayDataset(images_val, val_imtrans, segs_val_list, val_segtrans)
-    #     val_loader = DataLoader(val_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
+    #     val_loader = DataLoader(val_ds, batch_size=1, num_workers=2, pin_memory=torch.cuda.is_available())
        
     #     if self.negative_dir is not None:
     #         nagative_filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.negative_dir, f"*{self.file_format}"))])
@@ -609,10 +630,10 @@ class DataFactory():
     #             num_workers=2, 
     #             pin_memory=True,
     #             drop_last=True,
-    #             prefetch_factor=1
+    #             prefetch_factor=2
     #             )
     #         negative_val_ds = ArrayDataset(negative_val, val_imtrans)
-    #         negative_val_loader = DataLoader(negative_val_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
+    #         negative_val_loader = DataLoader(negative_val_ds, batch_size=1, num_workers=2, pin_memory=torch.cuda.is_available())
 
     #     if self.image_test_dir is not None:
     #         ###### testing
@@ -625,7 +646,7 @@ class DataFactory():
     #             images_test += [os.path.join(image_test_dir, filename) for filename in filenames_test]
 
     #         test_ds = ArrayDataset(images_test[::1000], val_imtrans)
-    #         test_loader = DataLoader(test_ds, batch_size=1, num_workers=1, pin_memory=torch.cuda.is_available())
+    #         test_loader = DataLoader(test_ds, batch_size=1, num_workers=2, pin_memory=torch.cuda.is_available())
 
     #     logger.info(f"found training/val/test {len(images_train)}/{len(images_val)}/{len(images_test)} images and training/val {len(segs_train)}/{len(segs_val)} masks. mask can be zero, so len(masks) <= len(images).")
     #     return (train_ds, train_sampler, train_loader), (val_ds, val_loader), (test_ds, test_loader), (negative_train_ds, negative_train_loader), (negative_val_ds, negative_val_loader)

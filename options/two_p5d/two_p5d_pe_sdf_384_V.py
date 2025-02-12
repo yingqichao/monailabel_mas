@@ -5,7 +5,7 @@ class Args:
     """
     mode: str = "2p5d_pe_sdf"                           ## 2d, 2p5d or 3d
     ## previous: 17
-    pretrain: str = "2p5d_384_sdf_V/best_2p5d_pe_sdf_default_2p5d_384_sdf_V_forcesave_4.pth"    
+    pretrain: str = "2p5d_384_sdf_V/best_2p5d_pe_sdf_default_2p5d_384_sdf_V_forcesave_9.pth"    
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_384_sdf_V"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
@@ -65,7 +65,7 @@ class Args:
     model testing setting (e.g., input shape, etc.)
     """   
     test_interval:int = 10
-    test_epoch_thresh: int = 100
+    test_epoch_thresh: int = 300
     test_metric_thresh: float = 0.5
 
     """

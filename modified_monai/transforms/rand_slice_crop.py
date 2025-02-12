@@ -73,6 +73,7 @@ args: Args = seg_pancreas_argparse.args
 initial_args = seg_pancreas_argparse.initial_args
 logger = seg_pancreas_argparse.logger
 logger_debug = seg_pancreas_argparse.logger_debug
+device = seg_pancreas_argparse.device
 
 
 def rescale_nifti(img: MetaTensor, new_scale: List[float], original_scale: List[float] = None, filename: str="PATH_NOT_PROVIDED"):
@@ -416,7 +417,7 @@ class RandSpatialCrop(Randomizable, Crop):
         rnd_begin = [0, 0, 0]
         ## for x-y, crop a random size within original shape and required roi size
         ## and then interpolate to the roi size
-        bbx = []
+        bbx, bbx_cropped = [], []
 
         for idx in range(3):      
             """
@@ -431,7 +432,9 @@ class RandSpatialCrop(Randomizable, Crop):
             
             rnd_begin[idx] = min(img_size[idx]-self.output_size[idx], rnd_begin[idx])
             rnd_begin[idx] = max(0, rnd_begin[idx])
-        logger.info(f"RANK {get_local_rank()} {self.image_full_name} Cropped: {rnd_begin} Bbx: {bbx}")
+            bbx_cropped.append((rnd_begin[idx], rnd_begin[idx]+self.output_size[idx]))
+
+        # logger.info(f"RANK {get_local_rank()} {self.image_full_name} Size {img_size} Cropped: {bbx_cropped} Bbx: {bbx}")
         return rnd_begin
     
 
@@ -491,6 +494,8 @@ class RandSpatialCrop(Randomizable, Crop):
                 ## GET
                 rnd_begin = idx_info['main']['3d_idx']
                 is_rnd_setter = "GET"
+
+                # logger.info(f"RANK {get_local_rank()} {self.image_full_name} Size {img_size} [GET!!!] Cropped: {rnd_begin}")
             else:
                 if self.has_gt:
                     rnd_begin = self.crop_roi(img)
@@ -576,6 +581,9 @@ class RandSpatialCrop(Randomizable, Crop):
         slicing doesn't apply to the channel dim.
         """
         # img = img.float()
+        ### move to cuda
+        # img = img.to(device)
+
         self.image_full_name: str = img.meta["filename_or_obj"]
         skip_rescale_nifti = False
         self.image_type = "image"
@@ -583,12 +591,17 @@ class RandSpatialCrop(Randomizable, Crop):
         if self.image_name not in self.state_dict.keys():
             self.state_dict[self.image_name] = {}
 
+
+        img_size = img.peek_pending_shape()
+        # logger.info(f"RANK {get_local_rank()} {self.image_full_name} Size {img_size}")
+
+
         ### GET IMAGE TYPE and preprocess: image or mask or organs
         if "Mask" in self.image_full_name:
             self.image_type = "mask"
             ## represents SDF pNET label
             if "SDF" in self.image_full_name:
-                logger.info(f"[Skip rescale nifti] {self.image_full_name}")
+                # logger.info(f"[Skip rescale nifti] {self.image_full_name}")
                 skip_rescale_nifti = True
         elif "hrt_kid_liv_pan" in self.image_full_name:
             self.image_type = "organs"

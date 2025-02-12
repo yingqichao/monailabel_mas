@@ -48,10 +48,18 @@ device = torch.device(f"cuda:{get_local_rank()}")
 
     # Arguments were provided
 parser = argparse.ArgumentParser()
+parser = deepspeed.add_config_arguments(parser)
 parser.add_argument('--local_rank', type=int, default=-1)
 parser.add_argument('--pnet_model_config', type=str, default="two_p5d.two_p5d_pe_sdf_eval")
 # parser.add_argument('--logger_debug', type=str, default="debug.log")
-parser = deepspeed.add_config_arguments(parser)
+
+"""
+NOTE:  here initial_agrs would give 'deepspeed=False', 
+It does not imply that DeepSpeed isn’t activated. 
+Instead, the DeepSpeed launcher sets up the environment 
+and passes the configuration via other arguments—most notably through the presence of a valid 
+'deepspeed_config' so DeepSpeed is in fact in use despite the boolean flag remaining at its default value.
+"""
 initial_args: Namespace = parser.parse_known_args()[0]
 
 """

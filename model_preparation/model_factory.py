@@ -31,7 +31,6 @@ device = seg_pancreas_argparse.device
 args: Args = seg_pancreas_argparse.args
 initial_args: Namespace = seg_pancreas_argparse.initial_args
 
-
 class ModelFactory():
 
     def __init__(

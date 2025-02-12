@@ -241,20 +241,16 @@ class seg_pancreas_base():
         self.model_factory.model.eval()
         # try:
         for idx_test, batch_data in enumerate(tqdm(self.data_factory.test_loader, disable=not self.is_master_process)):
-            # import pdb;pdb.set_trace()
+
             batch_data: list = [item.to(device) for item in batch_data]
 
             self.preprocessing(batch_data)
 
             self.inference_for_testing()
 
-            # if get_local_rank() == 0:
-            # import pdb;pdb.set_trace()
+
             self.plot_results(idx_test, interval=1, suffix=f"_{args.signature}_test", rank=str(get_local_rank()))
-            # dist.barrier()
-        # except Exception as e:
-        #         logger.warn(e)
-        #         logger.warn(f"TEST FAILED!! Epoch: {self.epoch}. Skip and continue..")
+         
 
         logger.info(f"Testing for epoch {self.epoch} Completed!")
         self.on_test_epoch_end()
@@ -409,7 +405,6 @@ class seg_pancreas_base():
                 self.time_dict['back'] = end_time3-end_time2
                 
 
-                # epoch_len = len(self.data_factory.train_ds) // self.data_factory.train_loader.batch_size
                 # if not args.disable_tb:
                 #     self.writer.add_scalar("train_loss", loss.item(), epoch_len * epoch + step)
 

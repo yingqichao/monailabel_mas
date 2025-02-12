@@ -87,15 +87,16 @@ if __name__ == "__main__":
     new_scale: List[float] = [0.7, 0.7, 1]
 
     for image_dir, out_dir in zip(image_dirs, out_dirs):
-        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(image_dir, f"*.nii.gz"))])
+        filenames = ["52V.nii.gz"]
+        # filenames = sorted([os.path.basename(f) for f in glob(os.path.join(image_dir, f"*.nii.gz"))])
         for filename in tqdm(filenames):
             filepath = os.path.join(image_dir, filename) #"/raid/datasets/origin/Mask_A/13A.nii.gz"
             output_path = os.path.join(out_dir, filename)
 
             logger_debug.info(f"[BEGIN] processing {filepath}...")
-            if os.path.exists(output_path):
-                logger_debug.info(f"already had {output_path}, skip.")
-                continue
+            # if os.path.exists(output_path):
+            #     logger_debug.info(f"already had {output_path}, skip.")
+            #     continue
             try:
                 mask = nib.load(filepath)
                 affine: np.ndarray = mask.affine
