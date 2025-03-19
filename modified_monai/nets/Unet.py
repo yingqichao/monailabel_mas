@@ -16,7 +16,7 @@ from collections.abc import Sequence
 
 import torch
 import torch.nn as nn
-
+from typing import List, Dict
 from monai.networks.blocks.convolutions import (
     ResidualUnit #, Convolution
 )
@@ -343,12 +343,12 @@ class UNet(nn.Module):
                             )
 
             self.aux_metadata_characteristics = nn.ModuleDict({
-                name: nn.Sequential(
+                item[0]: nn.Sequential(
                     nn.Linear(self.meta_class_channels*(2**4), self.meta_class_channels),
                     nn.SiLU(),
-                    nn.Linear(self.meta_class_channels, 1),
+                    nn.Linear(self.meta_class_channels, int(item[1])),
                     # nn.Sigmoid()
-                ) for name in metadata_classification
+                ) for item in metadata_classification
             })
 
             self.metadata_G = nn.Sequential(

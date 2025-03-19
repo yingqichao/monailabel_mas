@@ -260,34 +260,47 @@ class Batch_data():
     
     def window_adjust(self, with_gt: str):
         ## load average spleen intensity of the sample
+        is_normed = False
         if args.norm_intensity:
-            if self.image_name in self.filename_bbx_inten_dict[with_gt]:
-                info_dict = self.filename_bbx_inten_dict[with_gt][self.image_name]
-                
-                if 'spleen' in info_dict:
-                    avg_sample: float = info_dict['spleen'][-1]
-                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['spleen']
-                    self.inputs.main *= (avg_dataset/avg_sample)
-                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} spleen {avg_sample} -> {avg_dataset}")
-                elif 'kidney_left' in info_dict:
-                    avg_sample: float = info_dict['kidney_left'][-1]
-                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['kidney_left']
-                    self.inputs.main *= (avg_dataset/avg_sample)
-                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} kidney_left {avg_sample} -> {avg_dataset}")
-                elif 'kidney_right' in info_dict:
-                    avg_sample: float = info_dict['kidney_right'][-1]
-                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['kidney_right']
-                    self.inputs.main *= (avg_dataset/avg_sample)
-                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} kidney_right {avg_sample} -> {avg_dataset}")
-                elif 'heart' in info_dict:
-                    avg_sample: float = info_dict['heart'][-1]
-                    avg_dataset: float = self.avg_inten_organ[args.TRAIN]['heart']
-                    self.inputs.main *= (avg_dataset/avg_sample)
-                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} heart {avg_sample} -> {avg_dataset}")
-                else:
-                    logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} cannot normalize for sample: {self.image_name}")
-            else:
-                logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} NOT FOUND in {with_gt}: {self.image_name}")
+            for with_gt in [args.TRAIN, args.EVAL, args.TEST]:
+                if self.image_name in self.filename_bbx_inten_dict[with_gt]:
+                    info_dict = self.filename_bbx_inten_dict[with_gt][self.image_name]
+                    
+                    if 'spleen' in info_dict:
+                        avg_sample: float = info_dict['spleen'][-1]
+                        avg_dataset: float = self.avg_inten_organ[args.TRAIN]['spleen']
+                        self.inputs.main *= (avg_dataset/avg_sample)
+                        # logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} spleen {avg_sample} -> {avg_dataset}")
+                        is_normed = True
+                        break
+                    elif 'kidney_left' in info_dict:
+                        avg_sample: float = info_dict['kidney_left'][-1]
+                        avg_dataset: float = self.avg_inten_organ[args.TRAIN]['kidney_left']
+                        self.inputs.main *= (avg_dataset/avg_sample)
+                        # logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} kidney_left {avg_sample} -> {avg_dataset}")
+                        is_normed = True
+                        break
+                    elif 'kidney_right' in info_dict:
+                        avg_sample: float = info_dict['kidney_right'][-1]
+                        avg_dataset: float = self.avg_inten_organ[args.TRAIN]['kidney_right']
+                        self.inputs.main *= (avg_dataset/avg_sample)
+                        # logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} kidney_right {avg_sample} -> {avg_dataset}")
+                        is_normed = True
+                        break
+                    elif 'heart' in info_dict:
+                        avg_sample: float = info_dict['heart'][-1]
+                        avg_dataset: float = self.avg_inten_organ[args.TRAIN]['heart']
+                        self.inputs.main *= (avg_dataset/avg_sample)
+                        # logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} heart {avg_sample} -> {avg_dataset}")
+                        is_normed = True
+                        break
+                    else:
+                        # logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} cannot normalize for sample: {self.image_name}")
+                        is_normed = True
+                        break
+            if not is_normed:
+                pass
+                # logger.info(f"[SAMPLE NORM] RANK {get_local_rank()} NOT FOUND: {self.image_name}")
         
         res = [self.inputs.main, self.inputs.negative]
         
@@ -408,12 +421,31 @@ class Batch_data():
         if with_gt!=args.TEST: 
             if with_gt==args.TRAIN and args.get_negative_sample>0:
                 self.inputs.main, self.inputs.negative, self.labels.main, self.labels.negative, self.labels.pancreas, self.labels.negative_pancreas = batch_data
-            else:
+            elif len(batch_data)==3:
                 self.inputs.main, self.labels.main, self.labels.pancreas = batch_data
+            else:
+                self.inputs.main, self.labels.pancreas = batch_data
         else:
             self.inputs.main, self.labels.pancreas = batch_data
 
-        self.image_name = os.path.basename(self.inputs.main.meta["filename_or_obj"][0])
+        filename = self.inputs.main.meta["filename_or_obj"][0]
+        self.image_name = os.path.basename(filename)
+        self.image_full_name = filename
+
+        ### hard-coded dataset_name. please consider modify it
+        if "origin" in filename:
+            self.dataset_name = "425" 
+        elif "184file" in filename:
+            self.dataset_name = "184"
+        elif "207file" in filename:
+            self.dataset_name = "207"
+        elif "pdac" in filename:
+            self.dataset_name = "pdac"
+        elif "norm" in filename:
+            self.dataset_name = "normal"
+        else:
+            self.dataset_name = "unknown"
+            logger.info(f"[!!! Warning] unknown dataset: {filename}")
         
 
     def consume(self, batch_data: list, with_gt: str):

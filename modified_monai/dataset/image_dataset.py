@@ -161,13 +161,15 @@ class ImageDataset(Dataset, Randomizable):
             for item in img:
                 data.append(item)
         else:
-            data.append(img)
+            data.append(img) 
         if seg_list is not None:
             for seg in seg_list:
-                if isinstance(seg, list):
+                if type(seg) == list:
                     info += f"seg len: {len(seg)}        "
                     for item in seg:
                         data.append(item)
+                else:
+                    data.append(seg)
         if label is not None:
             data.append(label)
         if not self.image_only and meta_data is not None:

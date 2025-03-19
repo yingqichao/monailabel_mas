@@ -119,6 +119,14 @@ elif args.mode=="3d_ddpm":
     from seg_pancreas_ddpm import seg_pancreas_ddpm
     pancreas_module = seg_pancreas_ddpm()
     print("seg_pancreas_ddpm created")
+elif args.mode=="metadata_class":
+    from seg_pancreas_metadata_classification import seg_pancreas_metadata_classification
+    pancreas_module = seg_pancreas_metadata_classification()
+    print("seg_pancreas_metadata_classification created")
+elif args.mode=="type_class":
+    from seg_pancreas_type_classification import seg_pancreas_type_classification
+    pancreas_module = seg_pancreas_type_classification()
+    print("seg_pancreas_type_classification created")
 else:
     raise NotImplementedError("mode not found. check config!")
     # pancreas_module = seg_pancreas_base()
@@ -126,9 +134,9 @@ else:
 if (args.task==args.TRAIN):
         ### we need to expose all bugs in the training loop
     # try:
-        epoch_loss_values, metric_values = pancreas_module.train_loop()
-        print(f"epoch_loss_values: {epoch_loss_values}")
-        print(f"metric_values: {metric_values}")
+    epoch_loss_values, metric_values = pancreas_module.train_loop()
+    print(f"epoch_loss_values: {epoch_loss_values}")
+    print(f"metric_values: {metric_values}")
     # except Exception as e:
     #     """
     #     emergency save model if the exception is not catched in test/eval loop

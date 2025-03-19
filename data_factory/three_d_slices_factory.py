@@ -102,12 +102,12 @@ class DataFactory():
 
         ###### training materials
         ### GET IMAGE
-        self.image_dir = os.path.join(self.training_image_dir, f'images_{args.phase}')
+        self.image_train_dir = os.path.join(self.training_image_dir, f'images_{args.phase}')
 
         ### GET MASK
-        self.mask_dir = os.path.join(self.training_image_dir, f'Mask_{args.phase}')
+        self.mask_train_dir = os.path.join(self.training_image_dir, f'Mask_{args.phase}')
         if args.enable_sdf:
-            self.mask_dir = self.mask_dir + "_SDF_nifti_normed"
+            self.mask_train_dir = self.mask_train_dir + "_SDF_nifti_normed"
         # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
 
         ### GET organ (here pancreas) MASK
@@ -184,7 +184,7 @@ class DataFactory():
             124, 160, 182, 203, 218,
             128, 166, 195, 207, 223,
         } if args.phase=='A' else {}
-        self.kpi_dataset_207 = {str(item)+f"_{'A2' if args.phase=='A' else 'V'}_0.{self.file_format}" for item in self.kpi_dataset_207}
+        self.kpi_dataset_207 = {str(item)+f"{args.phase}.{self.file_format}" for item in self.kpi_dataset_207}
 
         
 
@@ -204,7 +204,7 @@ class DataFactory():
         remove_set: set
         
         ### SPLIT origin INTO TRAINING and KPI DATASET
-        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_dir, f"*.{self.file_format}"))])
+        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_train_dir, f"*.{self.file_format}"))])
         logger.info(f"GOT MASKS: {len(filenames)}")
         # filenames = list(filter(lambda x: x in set(Z_location.keys()) and x not in remove_set, filenames))    ## remove files that are not in Z_location or in remove_set
         filenames = list(filter(lambda x: x not in self.sample_ood_dataset, filenames))    ## remove files that are considered ood
@@ -216,8 +216,8 @@ class DataFactory():
 
 
         
-        images = [os.path.join(self.image_dir, filename) for filename in filenames]
-        segs = [os.path.join(self.mask_dir, filename) for filename in filenames]
+        images = [os.path.join(self.image_train_dir, filename) for filename in filenames]
+        segs = [os.path.join(self.mask_train_dir, filename) for filename in filenames]
         segs_pancreas = [os.path.join(self.mask_pancreas_dir, filename) for filename in filenames]
         assert len(segs_pancreas)==len(segs), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
         # segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
@@ -231,12 +231,12 @@ class DataFactory():
             else:
                 is_val = idx>0.9*len(filenames)
             if is_val:
-                images_val.append(os.path.join(self.image_dir, filename))
-                segs_val.append(os.path.join(self.mask_dir, filename))
+                images_val.append(os.path.join(self.image_train_dir, filename))
+                segs_val.append(os.path.join(self.mask_train_dir, filename))
                 segs_pancreas_val.append(os.path.join(self.mask_pancreas_dir, filename))
             else:
-                images_train.append(os.path.join(self.image_dir, filename))
-                segs_train.append(os.path.join(self.mask_dir, filename))
+                images_train.append(os.path.join(self.image_train_dir, filename))
+                segs_train.append(os.path.join(self.mask_train_dir, filename))
                 segs_pancreas_train.append(os.path.join(self.mask_pancreas_dir, filename))
 
 
@@ -501,7 +501,7 @@ class DataFactory():
         remove_set = None
         with open(remove_list_path, "r") as f:
                 files = f.readlines()
-                remove_set = set([item.strip()+f"{'A' if 'A' in self.image_dir else 'V'}.nii.gz" for item in files])
+                remove_set = set([item.strip()+f"{'A' if 'A' in self.image_train_dir else 'V'}.nii.gz" for item in files])
 
         df = pd.read_csv(csv_path, sep=',')
         Z_location = {}
@@ -534,7 +534,7 @@ class DataFactory():
     #     )
     #     reader = None if ".nii.gz" in self.file_format else PILReader
 
-    #     filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_dir, f"*{self.file_format}"))])
+    #     filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_train_dir, f"*{self.file_format}"))])
 
 
     #     logger.info("train/val split according to patient id...")
@@ -552,11 +552,11 @@ class DataFactory():
     #     for file in filenames:
     #         patient_id = file.split(".nii.gz")[0]
     #         if patient_id in training_batches:
-    #             images_train.append(os.path.join(self.image_dir, file))
-    #             segs_train.append(os.path.join(self.mask_dir, file))
+    #             images_train.append(os.path.join(self.image_train_dir, file))
+    #             segs_train.append(os.path.join(self.mask_train_dir, file))
     #         else:
-    #             images_val.append(os.path.join(self.image_dir, file))
-    #             segs_val.append(os.path.join(self.mask_dir, file))
+    #             images_val.append(os.path.join(self.image_train_dir, file))
+    #             segs_val.append(os.path.join(self.mask_train_dir, file))
 
 
 

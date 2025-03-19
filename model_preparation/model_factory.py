@@ -40,7 +40,8 @@ class ModelFactory():
         self.model_torch: torch.nn.Module = None                                                     ## this only reserve a copy of model architecture
         self.training_model_engine: DeepSpeedEngine = None                                           ## reserve the model training engine to continue after inference
 
-        self.model = None                                                                            ## use for model calling
+        self.model = None    
+        self.trainable_params = None                                                                        ## use for model calling
         ## not used 
         # self.inference_model_engine: DeepSpeedEngine = None
         
@@ -49,15 +50,16 @@ class ModelFactory():
         self.model_params = []
         self.scaler = GradScaler()
         self.learning_rate = 1e-3
+        self.fixed_params = None
 
 
-    def prepare_model(self, model_torch: torch.nn.Module = None):
+    def prepare_model(self, model_torch: torch.nn.Module = None, fixed_params: list = []):
         #### we need to in most times retain the shape of b*d, c, h, w to save casting
         """
         define normal model without any wrapper (e.g., deepspeed)
         """
         self.model_torch = model_torch ## store a version or raw torch model
-
+        self.fixed_params = set(fixed_params)
         self.model = model_torch
         
         # 只在训练时使用DDP，导出ONNX时不需要
@@ -116,7 +118,6 @@ class ModelFactory():
 
     def init_deepspeed_engine(self, mode, tag=None):
         
-        
         if mode=="train":
             self.training_model_engine, self.optimizer, _, _ = deepspeed.initialize(args=initial_args,
                                                             model=self.model,
@@ -127,6 +128,12 @@ class ModelFactory():
 
             if (args.pretrain is not None and isinstance(tag, str)):  # 确保pretrain是字符串
                 self.load_model(torch_load=False)
+
+            if self.fixed_params is not None:
+                for name, param in self.model.named_parameters():
+                    if name in self.fixed_params:  # Define parameters_to_update
+                        # logger[].info(f"param {name} is fixed.")
+                        param.requires_grad = False
 
         else:   
             #### inference engine. reload model and load ckpt from saved Inference.pth
@@ -143,13 +150,13 @@ class ModelFactory():
             # self.val_mode_engine = ds_engine.module
             # logger.info("deepspeed INFERENCE engine created.")
             # return self.val_mode_engine
-            log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
+            log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt")
             self.model = self.model_engine_to_module(log_ckpt_dir=log_ckpt_dir, tag=tag)
 
 
     def model_engine_to_module(self, log_ckpt_dir, tag=None):
         if tag is None:
-            tag = f"{args.signature}/Inference.pth"
+            tag = f"{args.mode}/{args.signature}/Inference.pth"
         logger.info(f"model_engine_to_module: {log_ckpt_dir} {tag}")
 
         from deepspeed.utils.zero_to_fp32 import convert_zero_checkpoint_to_fp32_state_dict
@@ -197,25 +204,26 @@ class ModelFactory():
         logger.info(f"loading pretrain from: {load_path}")
         ckpt_loaded = False
         if torch_load or not args.enable_deepspeed:
-            try:
+            # try:
                 data = torch.load(load_path, map_location=f'{device}')
                 self.model.load_state_dict(data, strict=args.strict_load)
                 ckpt_loaded = True
                 logger.info(f"loaded pretrain (torch load): {load_path}")
-            except Exception as e:
-                logger.warn(e)
-                logger.warn(f"loading ckpt from pytorch failed: {load_path}")
+            # except Exception as e:
+            #     logger.warn(e)
+            #     logger.warn(f"loading ckpt from pytorch failed: {load_path}")
         else:
-            try:
-                load_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
-                _, self.client_sd = self.model.load_checkpoint(load_dir=load_dir, tag=tag)
+            # try:
+                load_dir = os.path.join(args.model_basedir, "monai_ckpt")
+                _, self.client_sd = self.model.load_checkpoint(load_dir=load_dir, tag=tag,
+                                                               load_module_strict=args.strict_load)
                 if 'step' in self.client_sd:
                     self.epoch = self.client_sd['step']
                 ckpt_loaded = True
                 logger.info(f"loaded pretrain (deepspeed load): {tag}")
-            except Exception as e:
-                logger.warn(e)
-                logger.warn(f"loading ckpt for deepspeed failed: {load_dir} {tag}")
+            # except Exception as e:
+            #     logger.warn(e)
+            #     logger.warn(f"loading ckpt for deepspeed failed: {load_dir} {tag}")
         
         return ckpt_loaded
 

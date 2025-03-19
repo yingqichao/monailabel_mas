@@ -80,7 +80,7 @@ def rescale_nifti(img: MetaTensor, new_scale: List[float], original_scale: List[
     """
     input shape should be B, C, H, W, S
     """
-    img_size = img.peek_pending_shape()
+    img_size = img.shape[1:]
     ###### prepare affine
     if original_scale is None:
         affine: torch.Tensor = img.meta.get('affine', None)
@@ -115,6 +115,7 @@ def get_roi(img: MetaTensor):
     """
     input shape should be C, H, W, S, without batch!
     """
+    # import pdb; pdb.set_trace()
     if args.enable_sdf:
         img = torch.sigmoid(img)
 
@@ -215,7 +216,7 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         padding if img_size is smaller than the required unified size
         """
-        img_size = img.peek_pending_shape()
+        img_size = img.shape[1:]
         ## pad if needed
         newh, neww = self.output_size[0], self.output_size[1]
         orih, oriw = img_size[0], img_size[1]
@@ -229,8 +230,11 @@ class RandSpatialCrop(Randomizable, Crop):
             w_left, w_right = 0, 0
         h, w = newh, neww
 
+        # logger.info(f"RANK {get_local_rank()} [PAD] {self.image_full_name} Size {img_size} Pad: {h_left, h_right, w_left, w_right}")
+        # if w_left+w_right+h_left+h_right>0:
+        #     import pdb; pdb.set_trace()
         img = F.pad(img, (0,0,w_left,w_right,h_left,h_right), mode="replicate")
-
+        
         # ## crop (should only be available for testing since cropping should be handled with label)
         # if can_random_crop:
         #     idx_x = np.random.randint(0,max(1, img_size[0]-self.output_size[0]))
@@ -247,7 +251,7 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         get rand_k
         """
-        idx_info: dict = self.state_dict[self.image_name]
+        idx_info: dict = self.curr_sample_info
         if 'Z_flip' in idx_info.keys():
             ## GET
             rand_k = idx_info['Z_flip']
@@ -271,7 +275,7 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         get rand_k
         """
-        idx_info: dict = self.state_dict[self.image_name]
+        idx_info: dict = self.curr_sample_info
         if key in idx_info.keys() and 'rotate' in idx_info[key].keys():
             ## GET
             rand_k = idx_info[key]['rotate']
@@ -297,7 +301,7 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         get spatial_axis
         """
-        idx_info: dict = self.state_dict[self.image_name]
+        idx_info: dict = self.curr_sample_info
         if key in idx_info.keys() and 'flip' in idx_info[key].keys():
             ## GET
             rand_k = idx_info[key]['flip']
@@ -326,8 +330,8 @@ class RandSpatialCrop(Randomizable, Crop):
         return out
 
     def get_negative_image(self, img: MetaTensor, img_list: list=[]):
-        img_size = img.peek_pending_shape() ## update
-        idx_info: dict = self.state_dict[self.image_name]
+        img_size = img.shape[1:] ## update
+        idx_info: dict = self.curr_sample_info
         if "negative" not in idx_info.keys():
             idx_info['negative'] = {}
         """
@@ -372,19 +376,19 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         img_neg = self.pad(img_neg) #, can_random_crop=True)
 
-        """
-        rotate
-        """
-        if self.rand_rotate:
-            if self.has_gt:
-                img_neg = self.do_random_rotate(img_neg, key="negative")
+        # """
+        # rotate
+        # """
+        # if self.rand_rotate:
+        #     if self.has_gt:
+        #         img_neg = self.do_random_rotate(img_neg, key="negative")
 
-        """
-        flip
-        """
-        if self.rand_flip:
-            if self.has_gt:
-                img_neg = self.do_random_flip(img_neg, key="negative")
+        # """
+        # flip
+        # """
+        # if self.rand_flip:
+        #     if self.has_gt:
+        #         img_neg = self.do_random_flip(img_neg, key="negative")
 
         img_list.append(img_neg)
 
@@ -411,7 +415,7 @@ class RandSpatialCrop(Randomizable, Crop):
 
 
     def crop_roi(self, img: MetaTensor):
-        img_size = img.peek_pending_shape() ## update
+        img_size = img.shape[1:] ## update
         idx_info: dict = self.gt_tumor_roi_loc[self.image_name]
         columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
         rnd_begin = [0, 0, 0]
@@ -426,15 +430,16 @@ class RandSpatialCrop(Randomizable, Crop):
             """
             idx_start, idx_end, idx_center, interval = idx_info[columns[idx]]
             bbx.append((idx_start,idx_end))
-            rnd_center = np.random.randint(idx_center-args.Z_size//6, idx_center+1*args.Z_size//6)
+            rnd_center = np.random.randint(idx_center-self.output_size[idx]//8, 
+                                           idx_center+self.output_size[idx]//8)
             
-            rnd_begin[idx] = rnd_center-self.output_size[idx]//2
+            rnd_begin[idx] = max(0, idx_center-self.output_size[idx]//2)
             
             rnd_begin[idx] = min(img_size[idx]-self.output_size[idx], rnd_begin[idx])
             rnd_begin[idx] = max(0, rnd_begin[idx])
             bbx_cropped.append((rnd_begin[idx], rnd_begin[idx]+self.output_size[idx]))
 
-        # logger.info(f"RANK {get_local_rank()} {self.image_full_name} Size {img_size} Cropped: {bbx_cropped} Bbx: {bbx}")
+        logger.info(f"RANK {get_local_rank()} [SET] {self.image_full_name} Size {img_size} rnd_begin: {rnd_begin} Cropped: {bbx_cropped} Bbx: {bbx}")
         return rnd_begin
     
 
@@ -442,7 +447,9 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         get rand_k. default scale_factors=[0.75, 0.75, 1.]
         """
-        idx_info: dict = self.state_dict[self.image_name]
+        ori_img_size = img.shape[1:]
+
+        idx_info: dict = self.curr_sample_info
         if 'rescale_niftii' in idx_info.keys():
             ## GET
             new_scale = idx_info['rescale_niftii']
@@ -460,7 +467,7 @@ class RandSpatialCrop(Randomizable, Crop):
             is_rnd_setter = "SET"
             new_scale = idx_info['rescale_niftii']
 
-        img_size = img.peek_pending_shape()
+        img_size = img.shape[1:]
         affine: torch.Tensor = img.meta.get('affine', None)
         original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
         img = rescale_nifti(img=img[None], new_scale=new_scale, filename=self.image_full_name)
@@ -474,15 +481,19 @@ class RandSpatialCrop(Randomizable, Crop):
         corrected_meta['affine'] = affine
         img.meta = corrected_meta
 
+        new_img_size = img.shape[1:]
+
+        logger.info(f"RANK {get_local_rank()} [{is_rnd_setter}] {self.image_full_name} ori_size: {ori_img_size} new_img_size: {new_img_size}")
+
         return img
 
 
     def get_main_image(self, img: MetaTensor, img_list: list = []):
         ## [ADD] added in image_dataset
         # num_slices = self.output_size[-1]
-        img_size = img.peek_pending_shape() ## shape is actually [C, H, W, S]
+        img_size = img.shape[1:] ## shape is actually [C, H, W, S]
         
-        idx_info, is_rnd_setter = self.state_dict[self.image_name], None
+        idx_info, is_rnd_setter = self.curr_sample_info, None
         if "main" not in idx_info.keys():
             idx_info['main'] = {}
 
@@ -495,7 +506,7 @@ class RandSpatialCrop(Randomizable, Crop):
                 rnd_begin = idx_info['main']['3d_idx']
                 is_rnd_setter = "GET"
 
-                # logger.info(f"RANK {get_local_rank()} {self.image_full_name} Size {img_size} [GET!!!] Cropped: {rnd_begin}")
+                logger.info(f"RANK {get_local_rank()} [GET] {self.image_full_name} Size {img_size} rnd_begin: {rnd_begin}")
             else:
                 if self.has_gt:
                     rnd_begin = self.crop_roi(img)
@@ -552,20 +563,6 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         img_main = self.pad(img_main) #, can_random_crop=(not self.visualize_all_clips) and (is_rnd_setter==None))
 
-        """
-        rotate
-        """
-        if self.rand_rotate:
-            if self.has_gt:
-                img_main = self.do_random_rotate(img_main, key="main")
-
-        """
-        flip
-        """
-        if self.rand_flip:
-            if self.has_gt:
-                img_main = self.do_random_flip(img_main, key="main")
-
         img_list.append(img_main)
 
         if self.image_type=="mask" and self.with_slice_ids:         ## 0 stands for loading image, not mask
@@ -580,19 +577,20 @@ class RandSpatialCrop(Randomizable, Crop):
         Apply the transform to `img`, assuming `img` is channel-first and
         slicing doesn't apply to the channel dim.
         """
-        # img = img.float()
-        ### move to cuda
-        # img = img.to(device)
-
+        
         self.image_full_name: str = img.meta["filename_or_obj"]
+        
+        self.dataset_name = self.image_full_name.split("/")[-3]
+        
         skip_rescale_nifti = False
         self.image_type = "image"
         self.image_name: str = os.path.basename(self.image_full_name)
-        if self.image_name not in self.state_dict.keys():
-            self.state_dict[self.image_name] = {}
+        
+        self.curr_dataset_info = self.state_dict.setdefault(self.dataset_name, {})
+        self.curr_sample_info = self.curr_dataset_info.setdefault(self.image_name, {})
 
 
-        img_size = img.peek_pending_shape()
+        img_size = img.shape[1:]
         # logger.info(f"RANK {get_local_rank()} {self.image_full_name} Size {img_size}")
 
 
@@ -616,6 +614,20 @@ class RandSpatialCrop(Randomizable, Crop):
         if self.rand_Z_flip:
             img = self.do_random_Z_flip(img)
 
+        """
+        rotate
+        """
+        if self.rand_rotate:
+            if self.has_gt:
+                img = self.do_random_rotate(img, key="main")
+
+        """
+        flip
+        """
+        if self.rand_flip:
+            if self.has_gt:
+                img = self.do_random_flip(img, key="main")
+
         
         """
         rescale nifti and store the roi of tumor mask
@@ -629,8 +641,11 @@ class RandSpatialCrop(Randomizable, Crop):
         """
         main entry for retrieving image (or mask)
         """
-        img_list, idx_info, is_rnd_setter = self.get_main_image(img=img, img_list=img_list)
-
+        try:
+            img_list, idx_info, is_rnd_setter = self.get_main_image(img=img, img_list=img_list)
+        except Exception as e:
+            logger.error(f"Error in get_main_image {self.image_full_name}. {e}")
+            raise e
         # img = F.interpolate(img[None], size=self.output_size, mode="trilinear", align_corners=False)[0]
         # print(f"{img.shape} {self.output_size} {img_size} {rnd_begin} {is_rnd_setter}")
 

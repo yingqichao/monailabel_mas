@@ -369,7 +369,8 @@ class seg_pancreas_base():
         ## for debug to ensure eval and test have no bug
         # logger.info("PRE-EVAL...")
         # if args.pretrain is not None:
-        # self.eval_loop()
+        # self.epoch = args.val_interval-1
+        # self.on_train_epoch_end()
         # # dist.barrier()
         # logger.info("PRE-TESTING...")
         # self.test_loop()
@@ -436,7 +437,7 @@ class seg_pancreas_base():
         logger_debug.info(f"[Training Epoch Kpi] Epoch {self.epoch} training kpi: {metric}")
         self.metric_factory.print_sample_kpis(period=args.TRAIN, epoch=self.epoch)
         
-        if self.epoch % args.val_interval == (args.val_interval-1):                                       
+        if args.val_interval>0 and self.epoch % args.val_interval == (args.val_interval-1):                                       
 
             if args.enable_deepspeed:
                 self.model_factory.save_model(log_ckpt_dir, "Inference.pth", epoch=self.epoch)       ### STORE A TEMP MODEL FOR INFERENCE
@@ -446,7 +447,7 @@ class seg_pancreas_base():
                 self.eval_loop()                                                                     ### trigger validation loop
         
 
-        if self.epoch % args.test_interval == (args.test_interval-1):                                ### trigger testing loop
+        if args.test_interval>0 and self.epoch % args.test_interval == (args.test_interval-1):                                ### trigger testing loop
             
             if (not args.no_eval) and (self.epoch>args.test_epoch_thresh):
                 self.test_loop()

@@ -5,7 +5,8 @@ class Args:
     """
     mode: str = "2p5d_pe_sdf"                           ## 2d, 2p5d or 3d
     ## previous: 17
-    pretrain: str = "2p5d_384_sdf_V/best_2p5d_pe_sdf_default_2p5d_384_sdf_V_forcesave_9.pth"    
+    ## latest best 0303: EPOCH 293 BEST 0.7334916618737307 (209)
+    pretrain: str = "2p5d_pe_sdf/2p5d_384_sdf_V/best_2p5d_pe_sdf_default_2p5d_384_sdf_V_forcesave_209.pth"    
     model: str = "default"                       ## signature for model arch
     signature: str = "2p5d_384_sdf_V"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
@@ -59,7 +60,7 @@ class Args:
     """      
 
     val_interval:int = 5
-    val_epoch_thresh: int = 20
+    val_epoch_thresh: int = -1
     val_spatial_size: int = 384
     """
     model testing setting (e.g., input shape, etc.)

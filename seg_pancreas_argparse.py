@@ -9,15 +9,17 @@ from utils.util import get_local_rank
 from argparse import Namespace
 from options.base_args import Args
 
+device = torch.device(f"cuda:{get_local_rank()}")
+
 def get_class(module_name, class_name):
     module = importlib.import_module(module_name)
     return getattr(module, class_name)
 
 def setup_logger(debug_logger=False, args: Args=None):
     if args is not None:
-        logger_debug_filename = f"{args.mode}_{args.signature}.log"
+        logger_debug_filename = f"{args.mode}_{args.signature}_{get_local_rank()}.log"
     else:
-        logger_debug_filename = "debug.log"
+        logger_debug_filename = f"debug_{get_local_rank()}.log"
     if debug_logger:
         filepath = os.path.join(os.getcwd(), logger_debug_filename)
     else:
@@ -44,7 +46,6 @@ def setup_logger(debug_logger=False, args: Args=None):
 
     return logger_main, logger_debug
 
-device = torch.device(f"cuda:{get_local_rank()}")
 
     # Arguments were provided
 parser = argparse.ArgumentParser()

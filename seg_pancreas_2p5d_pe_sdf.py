@@ -165,7 +165,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             self.batch_data.outputs.main = val_outputs_main
         
         
-        self.metric_factory.update_metrics(filename=self.batch_data.image_name, 
+        self.metric_factory.update_metrics(filename=self.batch_data.image_full_name, 
                                            period=args.EVAL,
                                            outputs={"main": self.batch_data.outputs.main},
                                            labels={"main": self.batch_data.labels.main},
@@ -240,7 +240,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
                                                 slicewise_weight_main=None, #self.batch_data.slice_wt_main,
                                                 slicewise_weight_pancreas=None, #self.batch_data.slice_wt_pancreas,
                                             )
-            logger.info(f"RANK {get_local_rank()} EPOCH {self.epoch} BEST {self.best_metric} ({self.best_metric_epoch}).  {info}")
+            logger_debug.info(f"RANK {get_local_rank()} EPOCH {self.epoch} BEST {self.best_metric} ({self.best_metric_epoch}).  {info}")
 
 
             if idx==0:                                                                                ### colect the training results
@@ -275,7 +275,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
         
         ## get metric also in training
-        self.metric_factory.update_metrics(filename=self.batch_data.image_name, 
+        self.metric_factory.update_metrics(filename=self.batch_data.image_full_name, 
                                            period=args.TRAIN,
                                            outputs={"main": self.batch_data.outputs.main},
                                            labels={"main": self.batch_data.labels.main},

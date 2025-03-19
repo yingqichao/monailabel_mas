@@ -23,6 +23,7 @@ import pandas as pd
 import torch.nn.functional as F
 from options.base_args import Args
 from argparse import Namespace
+import csv
 
 logger: logging.Logger = seg_pancreas_argparse.logger
 logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
@@ -41,7 +42,37 @@ class DiagnosisFactory():
         self.labels_G: dict = {}
         self.labels_diag_kw: dict = {}
         self.meta_key_words: dict = {}
-        self.predict_metadata()
+    
+    def prepare_metadata_G_zhuanyi(self):
+        file_paths = {
+            "425": os.path.join(args.dataset_basedir, "datasets/origin/diag_origin.csv"),
+            "184": os.path.join(args.dataset_basedir, "datasets/184file/diag_184.csv"),
+            "207": os.path.join(args.dataset_basedir, "datasets/207file/diag_207.csv"),
+        }
+        file_format="nii.gz"
+
+        labels_G, labels_zhuanyi = {}, {}
+        for dataset_name, file_path in file_paths.items():
+            result_G, result_zhuanyi = {}, {}
+
+            with open(file_path, mode='r') as file:
+                csv_reader = csv.reader(file)
+                
+                for row in csv_reader:
+                    key = row[0]+ args.phase + "." + file_format
+
+                    G_phase = int(row[1])-1 if row[1].strip() and "/" not in row[1] else 0
+                    
+                    Z_phase = (1 if int(row[2])==0 else 2) if row[2].strip() and "/" not in row[2] else 0
+                    
+                    result_G[key] = G_phase
+                    result_zhuanyi[key] = Z_phase
+
+            labels_G[dataset_name] = result_G
+            labels_zhuanyi[dataset_name] = result_zhuanyi
+        
+        # import pdb; pdb.set_trace()
+        return labels_G, labels_zhuanyi
     
 
     def prepare_metadata(self):

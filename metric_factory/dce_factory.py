@@ -161,7 +161,7 @@ class MetricFactory():
 
         for k in self.metric_function:
             result_metrices[k]["length"]  = len(result_metrices[k]["per_sample"])
-            result_metrices[k]["average"] /= result_metrices[k]["length"]
+            result_metrices[k]["average"] /= (result_metrices[k]["length"]+1e-6)
 
         logger.info(f"[dce factory] got samples {result_metrices['main']['length']}. Dice: {result_metrices['main']['average']}  HD95 {result_metrices['hd95']['average']:.4f} jac {result_metrices['jaccard']['average']:.4f} ASD {result_metrices['asd']['average']:.4f}")
 
