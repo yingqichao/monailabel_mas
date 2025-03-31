@@ -18,17 +18,18 @@ class SampleManager:
             "425": os.path.join(args.dataset_basedir, f"datasets/origin/images_{args.phase}"),
             "184": os.path.join(args.dataset_basedir, f"datasets/184file/images_{args.phase}"),
             "207": os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}"),
-            "100norm": os.path.join(args.dataset_basedir, f"datasets/part2503/100norm/nnunet_nifti/A_phase"),
-            "changhai_norm": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_norm/A"),
-            "changhai_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_pdac/A"),
-            "fudan_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_fudan_pdac/A"),
+            "100norm": os.path.join(args.dataset_basedir, f"datasets/part2503/100norm/nnunet_nifti/A_phase"), # 100
+            "changhai_norm": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_norm/A"), # 200
+            "changhai_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_pdac/A"), # 200
+            "fudan_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_fudan_pdac/A"), # 145
+            "beijing_old": os.path.join(args.dataset_basedir, f"datasets/dataset_beijing/beizhong_old/images_A"),
         }
 
         self.mask_path = {
             "425": os.path.join(args.dataset_basedir, f"datasets/origin/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
             "184": os.path.join(args.dataset_basedir, f"datasets/184file/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
             "207": os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
-
+            "beijing_old": os.path.join(args.dataset_basedir, f"datasets/dataset_beijing/beizhong_old/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
         }
 
         self.mask_pancreas_path = {
@@ -39,6 +40,7 @@ class SampleManager:
             "changhai_norm": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_norm/A_heart_kidney_liver"),
             "changhai_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_pdac/A_heart_kidney_liver"),
             "fudan_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_fudan_pdac/A_heart_kidney_liver"),
+            "beijing_old": os.path.join(args.dataset_basedir, f"datasets/dataset_beijing/beizhong_old/A_heart_kidney_liver"),
         }
 
         self.kpi_sample = {
@@ -60,7 +62,8 @@ class SampleManager:
             }},
             "184": {str(item)+f"{args.phase}.{file_format}" for item in {
 
-            }}
+            }},
+            "beijing_old":{},
         }
 
         self.tumor_too_small_sample = {
@@ -74,6 +77,7 @@ class SampleManager:
             "184": {str(item)+f"{args.phase}.{file_format}" for item in {
 
             }},
+            "beijing_old":{},
         }
 
         self.error_sample = {
@@ -122,6 +126,10 @@ class SampleManager:
                 "A":{},
                 "V":{},
             },
+            "beijing_old":{
+                "A":{},
+                "V":{},
+            },
         }
 
         self.ood_sample = {
@@ -143,6 +151,7 @@ class SampleManager:
             }},
             "184": {str(item)+f"{args.phase}.{file_format}" for item in {
                 
-            }}
+            }},
+            "beijing_old":{}
         }
 

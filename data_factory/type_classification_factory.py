@@ -162,7 +162,8 @@ class DataFactory():
         )
 
         self.use_kpi_dataset = False
-
+        use_same_distribution = args.use_same_distribution
+        num_sample_limit = 1000000 if args.use_same_distribution else 200
         """
         dataset preparation (train/val dataset all come from Z_location now because some files should not be included.)
         """
@@ -185,9 +186,14 @@ class DataFactory():
             # filenames = list(filter(lambda x: x not in self.sample_manager.tumor_too_small_sample[dataset_name], filenames))    ## remove files that are considered ood
 
             for idx, filename in enumerate(filenames):
-                
-                is_val = idx>train_val_rate*len(filenames)
-             
+                if not use_same_distribution and ("changhai" in dataset_name):
+                    is_val = True
+                else:
+                    is_val = (idx>train_val_rate*len(filenames)) 
+                    
+                if idx>num_sample_limit:
+                    continue
+
                 if is_val:
                     images_val.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
                     # segs_val.append(os.path.join(self.mask_train_dir, filename))
@@ -196,6 +202,29 @@ class DataFactory():
                     images_train.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
                     # segs_train.append(os.path.join(self.mask_train_dir, filename))
                     segs_pancreas_train.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+
+        if not use_same_distribution:
+            for idx_dataset, dataset_name in enumerate(self.image_val_dir):
+                folder_name = self.sample_manager.image_path[dataset_name]
+                
+                filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+                logger.info(f"GOT IMAGES: {len(filenames)}")
+                # filenames = list(filter(lambda x: x not in self.sample_manager.ood_sample[dataset_name], filenames))    ## remove files that are considered ood
+                filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
+                # filenames = list(filter(lambda x: x not in self.sample_manager.tumor_too_small_sample[dataset_name], filenames))    ## remove files that are considered ood
+
+                for idx, filename in enumerate(filenames):
+                    
+                    is_val = True #idx>train_val_rate*len(filenames)
+                
+                    if is_val:
+                        images_val.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
+                        # segs_val.append(os.path.join(self.mask_train_dir, filename))
+                        segs_pancreas_val.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+                    else:
+                        images_train.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
+                        # segs_train.append(os.path.join(self.mask_train_dir, filename))
+                        segs_pancreas_train.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
 
 
         ### for debugging

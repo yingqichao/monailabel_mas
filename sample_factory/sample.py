@@ -166,6 +166,7 @@ class Outputs():
     def __init__(self):
         self.main: MetaTensor = None
         self.pancreas: MetaTensor = None
+        self.main_soft: MetaTensor = None
 
         self.negative_main: MetaTensor = None
         self.negative_pancreas: MetaTensor = None
@@ -429,7 +430,10 @@ class Batch_data():
             self.inputs.main, self.labels.pancreas = batch_data
 
         filename = self.inputs.main.meta["filename_or_obj"][0]
-        self.image_name = os.path.basename(filename)
+        paths = filename.split("/")
+        self.image_name = paths[-1] #os.path.basename(filename)
+        self.folder_name = paths[-3]
+        self.phase_name = paths[-2]
         self.image_full_name = filename
 
         ### hard-coded dataset_name. please consider modify it
@@ -443,6 +447,8 @@ class Batch_data():
             self.dataset_name = "pdac"
         elif "norm" in filename:
             self.dataset_name = "normal"
+        elif "beijing" in filename:
+            self.dataset_name = "beijing"
         else:
             self.dataset_name = "unknown"
             logger.info(f"[!!! Warning] unknown dataset: {filename}")

@@ -149,12 +149,15 @@ if (args.task==args.TRAIN):
     #     pancreas_module.save_model(log_ckpt_dir, model_name, epoch=None)
     #     print(f"emergency saved {model_name}")
 elif (args.task==args.EVAL):
-    pancreas_module.eval_loop()
-else:
-    """
-    generate all prediction results on train/val/test set
-    """
+    # pancreas_module.on_val_epoch_start()
+    # pancreas_module.eval_loop()
+    # pancreas_module.on_val_epoch_end()
     pancreas_module.visualize_all_predictions()
+# else:
+#     """
+#     generate all prediction results on train/val/test set
+#     """
+#     pancreas_module.visualize_all_predictions()
 
 # if not args.enable_deepspeed:
 idistuils.finalize()

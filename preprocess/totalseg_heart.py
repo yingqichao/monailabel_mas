@@ -56,7 +56,7 @@ if __name__ == '__main__':
     #     ]
     image_dirs = [
         # "/raid/datasets/part2503/100norm/nnunet_nifti/A_phase",
-        "/raid/datasets/part2503/BJ/nnunet_img",
+        "/raid/datasets/dataset_beijing/beizhong_old/images_A",
         # "/raid/datasets/part2503/nnunet_changhai_norm/A",
         # "/raid/datasets/part2503/nnunet_changhai_pdac/A",
         # "/raid/datasets/part2503/nnunet_fudan_pdac/A",
@@ -64,7 +64,7 @@ if __name__ == '__main__':
     # mask_dir = os.path.join(base_dir, 'Mask_A2')
     out_dirs = [
         # "/raid/datasets/part2503/100norm/nnunet_nifti/A_phase_heart_kidney_liver",
-        "/raid/datasets/part2503/BJ/nnunet_img_heart_kidney_liver",
+        "/raid/datasets/dataset_beijing/beizhong_old/A_heart_kidney_liver",
         # "/raid/datasets/part2503/nnunet_changhai_norm/A_heart_kidney_liver",
         # "/raid/datasets/part2503/nnunet_changhai_pdac/A_heart_kidney_liver",
         # "/raid/datasets/part2503/nnunet_fudan_pdac/A_heart_kidney_liver",

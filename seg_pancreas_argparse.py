@@ -52,6 +52,7 @@ parser = argparse.ArgumentParser()
 parser = deepspeed.add_config_arguments(parser)
 parser.add_argument('--local_rank', type=int, default=-1)
 parser.add_argument('--pnet_model_config', type=str, default="two_p5d.two_p5d_pe_sdf_eval")
+parser.add_argument('--pnet_model_task', type=str, default="train")
 # parser.add_argument('--logger_debug', type=str, default="debug.log")
 
 """
@@ -71,6 +72,9 @@ class_name = "Args"
 
 ArgsClass = get_class(module_name, class_name)
 args = ArgsClass()
+
+args.task = initial_args.pnet_model_task
+
 logger, logger_debug = setup_logger(debug_logger=True, args=args)
 logger.info(f"initial_args: {initial_args}")
 logger.info(f"args class: {args}")

@@ -6,18 +6,20 @@ class Args:
     mode: str = "type_class"                           ## 2d, 2p5d or 3d
     ## previous: 17
     ### latest best 0303: RANK 0 EPOCH 322 BEST 0.6543901872695951 (104)
-    pretrain: str = "type_class/type_class/best_type_class_default_type_class_forcesave_9.pth"    
+    pretrain: str = "type_class/type_class/best_type_class_default_type_class_forcesave_29.pth"    
     model: str = "default"                       ## signature for model arch
     signature: str = "type_class"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     model_basedir: str = "/raid"
     strict_load: bool = False
     phase: str = "A"
+
+    use_same_distribution: bool = True
     """
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    task: str = "train"                                 ## visualize preds on all slices, skip training
+    # task: str = "train"                                 ## visualize preds on all slices, skip training
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """

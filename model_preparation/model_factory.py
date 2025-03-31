@@ -116,9 +116,19 @@ class ModelFactory():
         self.model.eval()
 
 
-    def init_deepspeed_engine(self, mode, tag=None):
+    def init_deepspeed_engine(self, mode, tag: str=None):
+        torch_load = False
+        ## preprocess tag
+        # if "#" in tag:
+        #     tag = tag.split("#")[0]
+        #     cmd = tag.split("#")[1]
+        #     if cmd=="torch":
+        #         torch_load = True
         
         if mode=="train":
+            if torch_load:
+                self.load_model(torch_load=True)
+
             self.training_model_engine, self.optimizer, _, _ = deepspeed.initialize(args=initial_args,
                                                             model=self.model,
                                                             model_parameters=self.model.parameters())
@@ -126,7 +136,7 @@ class ModelFactory():
 
             self.model = self.training_model_engine                                     
 
-            if (args.pretrain is not None and isinstance(tag, str)):  # 确保pretrain是字符串
+            if not torch_load and (args.pretrain is not None and isinstance(tag, str)):  # 确保pretrain是字符串
                 self.load_model(torch_load=False)
 
             if self.fixed_params is not None:
@@ -235,10 +245,10 @@ class ModelFactory():
         if os.path.exists(ckpt_name):
             logger.info(f"Found {ckpt_name}. Removing it...")
             if os.path.isfile(ckpt_name):
-                try:
+                # try:
                     os.remove(ckpt_name)
-                except FileNotFoundError:
-                    logger.warn(f"{ckpt_name} REMOVE FAILED!!")
+                # except FileNotFoundError:
+                #     logger.warn(f"{ckpt_name} REMOVE FAILED!!")
             elif os.path.isdir(ckpt_name):
                 shutil.rmtree(ckpt_name, ignore_errors=True)
 

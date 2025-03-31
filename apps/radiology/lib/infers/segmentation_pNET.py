@@ -344,10 +344,7 @@ class SegmentationPNET(BasicInferTask, seg_pancreas_2p5d_pe):
 
         #### mask_path_list from -3 to -1: datasetname, maskname, imagename
         #### three options for maskname: Mask_A, Mask_A_golden, Mask_A_golden_SDF_nifti_normed
-        if "207file" in mask_path_list[-3]:
-            maskname = "Mask_A_golden"
-        else:
-            maskname = "Mask_A"
+        maskname = "Mask_A"
         if args.enable_sdf:
             mask_path_list[-2] = maskname
         else:

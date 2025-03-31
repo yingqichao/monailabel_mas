@@ -6,7 +6,8 @@ class Args:
     mode: str = "metadata_class"                           ## 2d, 2p5d or 3d
     ## previous: 17
     ### latest best 0303: RANK 0 EPOCH 322 BEST 0.6543901872695951 (104)
-    pretrain: str = "metadata_class/metadata_class/best_metadata_class_default_metadata_class_forcesave_39.pth"    
+    pretrain: str = None #"2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104.pth"
+    # pretrain: str = "metadata_class/metadata_class/best_metadata_class_default_metadata_class_forcesave_39.pth"    
     model: str = "default"                       ## signature for model arch
     signature: str = "metadata_class"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
@@ -15,11 +16,14 @@ class Args:
     phase: str = "A"
 
     use_same_distribution: bool = False
+
+    backbone_pretrainnv: str = "2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104.pth"
+    
     """
     workflow related
     """
     visualize_negative: bool = False             ## also plot results on negative slices in pngs
-    task: str = "train"                                 ## visualize preds on all slices, skip training
+    # task: str = "train"                                 ## visualize preds on all slices, skip training
     skip_data_prep: bool = False                  ## skip data prepare if using the code in monailabel
     no_eval: bool = False
     """

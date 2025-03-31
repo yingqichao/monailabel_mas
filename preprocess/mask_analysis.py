@@ -27,7 +27,7 @@ if __name__ == "__main__":
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler("./mask_error_V.log", mode='w')
+    file_handler = logging.FileHandler("./mask_error_beijing_new.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False

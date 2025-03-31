@@ -87,8 +87,8 @@ if __name__ == "__main__":
     # new_scale: List[float] = [0.7, 0.7, 1]
 
     for image_dir, mask_dir in zip(image_dirs, mask_dirs):
-        filenames = ["52V.nii.gz"]
-        # filenames = sorted([os.path.basename(f) for f in glob(os.path.join(image_dir, f"*.nii.gz"))])
+        # filenames = ["52V.nii.gz"]
+        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(image_dir, f"*.nii.gz"))])
         for filename in tqdm(filenames):
             filepath = os.path.join(image_dir, filename) #"/raid/datasets/origin/Mask_A/13A.nii.gz"
             filepath_mask = os.path.join(mask_dir, filename)

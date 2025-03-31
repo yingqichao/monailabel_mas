@@ -140,6 +140,7 @@ class seg_pancreas_base():
         self.batch_data = Batch_data()
         self.model_factory = ModelFactory()
         self.post_trans = Compose([Activations(sigmoid=True), AsDiscrete(threshold=0.5)])
+        self.post_trans_soft = Compose([Activations(sigmoid=True)])
 
         if args.metadata:
             from metadata_factory.diagnosis_factory import DiagnosisFactory
@@ -230,6 +231,8 @@ class seg_pancreas_base():
         
     #     return negative_samples
 
+    def debug_func(self):
+        raise NotImplementedError("this func is reserved for debugging issue. please implement debug_func.")
 
     def on_test_epoch_start(self):
         pass
@@ -457,7 +460,7 @@ class seg_pancreas_base():
     @torch.no_grad()
     def visualize_all_predictions(self):
             # log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
-            ckpts_list = args.pretrain
+            ckpts_list = [args.pretrain]
             # [
             #     "best_2d_default_ds_gpu2_no_panc_pred_448_64_forcesave_69.pth",
             #     # "best_2p5d_default_1207pred_forcesave_19.pth",
@@ -478,15 +481,15 @@ class seg_pancreas_base():
                 ckpt_base = ckpt_path.split(".")[0]
 
 
-                logger.info(f"start visualizing training set")
+                # logger.info(f"start visualizing training set")
 
-                for idx_train, batch_data in enumerate(tqdm(self.data_factory.train_loader, disable=not self.is_master_process)):
-                    # try:
-                        batch_data: list = [item.to(device) for item in batch_data]
-                        self.preprocessing_with_labels(batch_data, mode=args.EVAL)
-                        self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_train)
-                        self.plot_results_2d(idx_train, interval=1, suffix=f"_{args.signature}_train_all_{ckpt_base}", rank=str(get_local_rank()),
-                                             save_niftii=True)
+                # for idx_train, batch_data in enumerate(tqdm(self.data_factory.train_loader, disable=not self.is_master_process)):
+                #     # try:
+                #         batch_data: list = [item.to(device) for item in batch_data]
+                #         self.preprocessing_with_labels(batch_data, mode=args.EVAL)
+                #         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_train)
+                #         self.plot_results_2d(idx_train, interval=1, suffix=f"_{args.signature}_train_all_{ckpt_base}", rank=str(get_local_rank()),
+                #                              save_niftii=True)
                     # except Exception as e:
                     #     logger.info(f"An error occurred: {e}")
 
@@ -504,20 +507,20 @@ class seg_pancreas_base():
                         # logger.info(f"An error occurred: {e}")
 
 
-                logger.info(f"start visualizing test set")
-                for idx_test, batch_data in enumerate(tqdm(self.data_factory.test_loader, disable=not self.is_master_process)):
-                    # try:
-                        batch_data: list = [item.to(device) for item in batch_data]
-                        self.preprocessing(batch_data)
-                        self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_test)
-                        self.plot_results_2d(idx_test, interval=1, suffix=f"_{args.signature}_test_all_{ckpt_base}", rank=str(get_local_rank()),
-                                             save_niftii=True)
+                # logger.info(f"start visualizing test set")
+                # for idx_test, batch_data in enumerate(tqdm(self.data_factory.test_loader, disable=not self.is_master_process)):
+                #     # try:
+                #         batch_data: list = [item.to(device) for item in batch_data]
+                #         self.preprocessing(batch_data)
+                #         self.inference_for_visualization(data=self.batch_data.inputs.main, input_aux=self.batch_data.labels.pancreas, idx=idx_test)
+                #         self.plot_results_2d(idx_test, interval=1, suffix=f"_{args.signature}_test_all_{ckpt_base}", rank=str(get_local_rank()),
+                #                              save_niftii=True)
                     # except Exception as e:
                         # logger.info(f"An error occurred: {e}")
                 
 
     def save_result_niftii(self, metatensor: MetaTensor, log_image_dir:str = None):
-        if metatensor.dim==5:
+        if metatensor.dim()==5:
             ## remove the batch dimension
             metatensor = metatensor[0]
 
@@ -555,6 +558,10 @@ class seg_pancreas_base():
         if log_image_dir is None:
             log_image_dir_default = os.path.join(args.model_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")
             log_image_dir = log_image_dir_default
+
+        ## add folder name
+        log_image_dir = os.path.join(log_image_dir, self.batch_data.folder_name)
+        
         os.makedirs(log_image_dir, exist_ok=True)
 
         if name is None:
@@ -569,7 +576,14 @@ class seg_pancreas_base():
 
         if save_niftii:
             assert isinstance(self.batch_data.outputs.main, MetaTensor), "in order to save nifti, self.batch_data.outputs.main must be MetaTensor!"
-            self.save_result_niftii(metatensor=self.batch_data.outputs.main, log_image_dir=log_image_dir)
+            ## save niftii for pred
+            self.save_result_niftii(metatensor=self.batch_data.outputs.main, log_image_dir=os.path.join(log_image_dir, "pred"))
+            ## save nitfii for pred_soft
+            if self.batch_data.outputs.main_soft is not None:
+                self.save_result_niftii(metatensor=self.batch_data.outputs.main_soft, log_image_dir=os.path.join(log_image_dir, "pred_soft"))
+            ## save niftii for gt
+            self.save_result_niftii(metatensor=self.batch_data.labels.main, log_image_dir=os.path.join(log_image_dir, "gt"))
+
         
         batch_data.permute_2d(slice_limit=None)
 

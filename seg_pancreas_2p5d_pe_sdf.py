@@ -355,7 +355,14 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
         first input image and zeros, predict pancreas
         """
         pred_main = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
+        self.batch_data.outputs.main_soft = self.post_trans_soft(pred_main)
         self.batch_data.outputs.main = self.post_trans(pred_main)
+        if args.enable_sdf:
+            self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
+
+        ## posttrans according to adjusted mask
+        valid_slices = (self.batch_data.labels.main.sum(dim=(2,3))>10).unsqueeze(2).unsqueeze(3)
+        self.batch_data.outputs.main = torch.where(valid_slices, self.batch_data.outputs.main, torch.zeros_like(self.batch_data.outputs.main))
         
 
     @torch.no_grad()

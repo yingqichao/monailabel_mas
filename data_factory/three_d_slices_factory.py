@@ -100,92 +100,47 @@ class DataFactory():
         base_dir_default = os.path.join(args.dataset_basedir, "datasets/origin")
         self.training_image_dir = base_dir_default #if base_dir is None else base_dir
 
-        ###### training materials
-        ### GET IMAGE
-        self.image_train_dir = os.path.join(self.training_image_dir, f'images_{args.phase}')
+                ###### training materials
+        from data_factory.sample_manager import SampleManager
+        self.sample_manager = SampleManager()
 
-        ### GET MASK
-        self.mask_train_dir = os.path.join(self.training_image_dir, f'Mask_{args.phase}')
-        if args.enable_sdf:
-            self.mask_train_dir = self.mask_train_dir + "_SDF_nifti_normed"
-        # self.negative_dir='/raid/datasets/origin_negative_2d_slices/images_A'
-
-        ### GET organ (here pancreas) MASK
-        mask_pancreas_dir_default = os.path.join(self.training_image_dir, f"{args.phase}_hrt_kid_liv_pan")
-        self.mask_pancreas_dir = mask_pancreas_dir_default
-        
-        self.image_test_dir=[
-                os.path.join(args.dataset_basedir, f"datasets/184file/images_{args.phase}"),
-                os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}"),
-            ]
-        
-        self.mask_pancreas_test_dir = [
-            os.path.join(args.dataset_basedir, f"datasets/184file/{args.phase}_hrt_kid_liv_pan"),
-            os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan"),
+        self.image_train_dir = [
+            "425", 
+            # "184", 
+            # "207"
         ]
 
-        #### DEFINE SAMPLES
-        self.use_kpi_dataset = False
-        self.kpi_dataset = {
-            428, 432, 433, 
-            434, 436, 437, 
-            439, 442, 444,
-            447, 450, 451, 
-            453, 455, 457, 
-            459, 460, 462,
-            464, 465, 467, 
-            468, 469,
-        } if self.use_kpi_dataset else {}
-        self.kpi_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.kpi_dataset}
-        self.tumor_too_small_dataset = {
-            434, 454, 79,
-            101, 397, 454,
-        }
-        self.tumor_too_small_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.tumor_too_small_dataset}
-        self.sample_error_dataset = {
-            "A": {
-                274, 87, 36, 69, 85, 111, 112, 116, 127, 184, 193, 205, 257, 271, 441, 443, 449, 
-                231, 166, 284, 34, 72, 107, 351, 370, 376, 383, 385
-            },
-            "V": {
-                6, 227,
-                274, 87, 36, 69, 85, 111, 112, 116, 127, 184, 193, 205, 257, 271, 441, 443, 449, 
-                231, 166, 284, 34, 72, 107, 351, 370, 376, 383, 385
-            }
-        }
-        self.sample_error_dataset["A"] = {str(item)+f"A.{self.file_format}" for item in self.sample_error_dataset["A"]}
-        self.sample_error_dataset["V"] = {str(item)+f"V.{self.file_format}" for item in self.sample_error_dataset["V"]}
-        self.sample_ood_dataset = {
-            1, 8, 9, 10, 23, 25, 33, 40, 42, 48, 49, 55, 56,
-            58, 61, 65, 70, 71, 74, 78, 79, 81, 83, 86, 100,
-            101, 104, 109, 134, 136, 
-            164, 168, 177, 178, 186, 191, 199,
-            208, 226, 228, 232, 234, 240, 244, 249,
-            252, 254, 261, 265, 267, 268, 282, 287, 288, 290, 298, 300,
-            308, 309, 316, 326, 331, 332, 336, 338, 341, 343, 344, 
-            353, 355, 356, 367, 368, 374, 375, 377, 381, 382, 386, 388, 395, 398, 400,
-            401, 403, 404, 405, 414, 419, 427, 429, 430, 431, 434, 440, 445, 446, 448,
-            454, 458, 463, 466, 468,
-        }
-        self.sample_ood_dataset_207 = {
-            124, 128, 214, 215, 218
-        }
-        self.sample_ood_dataset_184 = {
-            
-        }
-        self.sample_ood_dataset = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset}
-        self.sample_ood_dataset_207 = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset_207}
-        self.sample_ood_dataset_184 = {str(item)+f"{args.phase}.{self.file_format}" for item in self.sample_ood_dataset_184}
+        # self.mask_train_dir = [
+        #     os.path.join(self.training_image_dir, f'Mask_{args.phase}')
+        # ]
 
-        self.kpi_dataset_207 = {
-            # "6A", "8A", "9A", "17A", "27A", "28A", "31A",
-            122, 129, 173, 197, 214,
-            123, 144, 174, 201, 215,
-            124, 160, 182, 203, 218,
-            128, 166, 195, 207, 223,
-        } if args.phase=='A' else {}
-        self.kpi_dataset_207 = {str(item)+f"{args.phase}.{self.file_format}" for item in self.kpi_dataset_207}
+        # self.mask_pancreas_dir = [
+        #     "425", 
+        #     # "184", 
+        #     # "207"
+        # ]
+        
 
+        ###### validation materials
+        self.image_val_dir=[
+            #    "425", 
+            #    "207",
+            "beijing_old"
+            ]
+        
+        # self.mask_pancreas_val_dir = [
+        #     "184", 
+        #     "207"
+        # ]
+        
+        ###### testing materials
+        self.image_test_dir=[
+            #    "184", "207"
+            ]
+        
+        # self.mask_pancreas_test_dir = [
+        #     # "184", "207"
+        # ]
         
 
     def prepare_data_typical_3d(self):
@@ -202,59 +157,64 @@ class DataFactory():
         # Z_location, remove_set = self.get_Z_location()
         # Z_location: Dict[str, str]
         remove_set: set
-        
+        use_same_distribution = False
+        disable_indomain_val = True
         ### SPLIT origin INTO TRAINING and KPI DATASET
-        filenames = sorted([os.path.basename(f) for f in glob(os.path.join(self.mask_train_dir, f"*.{self.file_format}"))])
-        logger.info(f"GOT MASKS: {len(filenames)}")
-        # filenames = list(filter(lambda x: x in set(Z_location.keys()) and x not in remove_set, filenames))    ## remove files that are not in Z_location or in remove_set
-        filenames = list(filter(lambda x: x not in self.sample_ood_dataset, filenames))    ## remove files that are considered ood
-        logger.info(f"REMOVED SAMPLES due to OOD: {self.sample_ood_dataset}. REMAINING: {len(filenames)}")
-        filenames = list(filter(lambda x: x not in self.sample_error_dataset[args.phase], filenames))    ## remove files that are considered ood
-        logger.info(f"REMOVED SAMPLES due to IN DELETE TEXT: {self.sample_error_dataset[args.phase]}. REMAINING: {len(filenames)}")
-        filenames = list(filter(lambda x: x not in self.tumor_too_small_dataset, filenames))    ## remove files that are considered ood
-        logger.info(f"REMOVED SAMPLES due to IN TUMOR TOO SMALL: {self.tumor_too_small_dataset}. REMAINING: {len(filenames)}")
-
-
-        
-        images = [os.path.join(self.image_train_dir, filename) for filename in filenames]
-        segs = [os.path.join(self.mask_train_dir, filename) for filename in filenames]
-        segs_pancreas = [os.path.join(self.mask_pancreas_dir, filename) for filename in filenames]
-        assert len(segs_pancreas)==len(segs), (f"check mask length: {len(segs_pancreas)} vs {len(segs)}")
-        # segs_pancreas_train, segs_pancreas_val = segs_pancreas[:split_index], segs_pancreas[split_index:]
-        images_train, images_val, segs_train, segs_val = [], [], [], []
+        images_train, images_val = [], []
+        segs_train, segs_val = [], []
         segs_pancreas_train, segs_pancreas_val = [], []
 
         logger.info(f"[DATASET GENERATION] PREPARING TRAINING SET AND EVAL SET FROM 425 (ORIGIN)...")
-        for idx, filename in enumerate(filenames):
-            if self.use_kpi_dataset:
-                is_val = filename in self.kpi_dataset
-            else:
-                is_val = idx>0.9*len(filenames)
-            if is_val:
-                images_val.append(os.path.join(self.image_train_dir, filename))
-                segs_val.append(os.path.join(self.mask_train_dir, filename))
-                segs_pancreas_val.append(os.path.join(self.mask_pancreas_dir, filename))
-            else:
-                images_train.append(os.path.join(self.image_train_dir, filename))
-                segs_train.append(os.path.join(self.mask_train_dir, filename))
-                segs_pancreas_train.append(os.path.join(self.mask_pancreas_dir, filename))
+        
+        ### get train material (or train+val if we use the same distribution)
+        image_train_val_dir = self.image_train_dir
+        if use_same_distribution:
+            image_train_val_dir += self.image_val_dir
+        for idx_dataset, dataset_name in enumerate(image_train_val_dir):
+            folder_name = self.sample_manager.image_path[dataset_name]
+            
+            filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+            logger.info(f"GOT IMAGES: {len(filenames)}")
+            filenames = list(filter(lambda x: x not in self.sample_manager.ood_sample[dataset_name], filenames))    ## remove files that are considered ood
+            filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
+            filenames = list(filter(lambda x: x not in self.sample_manager.tumor_too_small_sample[dataset_name], filenames))    ## remove files that are considered ood
 
+            for idx, filename in enumerate(filenames):
 
-        ### ADDITIONALLY ADDING KPI DATASET FROM TEST (GOLDEN)
-        logger.info(f"[DATASET GENERATION] ADDING 207 GOLDEN SAMPLES INTO EVAL SET...")
-        for filename in self.kpi_dataset_207:
-            if filename in self.sample_ood_dataset_207:
-                logger.info(f"SAMPLES is OOD: {filename}. Removed from eval set...")
-                continue
+                is_val = False if disable_indomain_val else filename in self.sample_manager.kpi_sample[dataset_name]
+              
+                if is_val:
+                    images_val.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
+                    segs_val.append(os.path.join(self.sample_manager.mask_path[dataset_name], filename))
+                    segs_pancreas_val.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+                else:
+                    images_train.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
+                    segs_train.append(os.path.join(self.sample_manager.mask_path[dataset_name], filename))
+                    segs_pancreas_train.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
 
-            images_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}", filename))
-            if args.enable_sdf:
-                segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden_SDF_nifti_normed", filename))
-            else:
-                segs_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}_golden", filename))
-            segs_pancreas_val.append(os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan", filename))
+        if not use_same_distribution:
+            for idx_dataset, dataset_name in enumerate(self.image_val_dir):
+                folder_name = self.sample_manager.image_path[dataset_name]
+                
+                filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+                logger.info(f"GOT IMAGES: {len(filenames)}")
+                filenames = list(filter(lambda x: x not in self.sample_manager.ood_sample[dataset_name], filenames))    ## remove files that are considered ood
+                filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
+                filenames = list(filter(lambda x: x not in self.sample_manager.tumor_too_small_sample[dataset_name], filenames))    ## remove files that are considered ood
 
-
+                for idx, filename in enumerate(filenames):
+                    kpi_list = self.sample_manager.kpi_sample[dataset_name]
+                    is_val = True if len(kpi_list)==0 else (filename in kpi_list)
+                    
+                    if is_val:
+                        images_val.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
+                        segs_val.append(os.path.join(self.sample_manager.mask_path[dataset_name], filename))
+                        segs_pancreas_val.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+                    else:
+                        pass
+        ### for debugging
+        # images_train = images_train[:10]
+        # images_val = images_val[:10]
         ### packing seg masks (main, pancreas)
         segs_train_list, segs_val_list = [], []
         segs_train_list.append(segs_train[:])
@@ -265,26 +225,26 @@ class DataFactory():
 
 
         ### PREPARING TEST DATASET
-        if self.image_test_dir is not None:
-            logger.info(f"[DATASET GENERATION] PREPARING TEST SET...")
-            images_test = []
-            segs_pancreas_test = []
-            segs_test_list = []
-            if type(self.image_test_dir)==str:
-                self.image_test_dir = [self.image_test_dir]
+        # if self.image_test_dir is not None:
+        #     logger.info(f"[DATASET GENERATION] PREPARING TEST SET...")
+        #     images_test = []
+        #     segs_pancreas_test = []
+        #     segs_test_list = []
+        #     if type(self.image_test_dir)==str:
+        #         self.image_test_dir = [self.image_test_dir]
 
-            for (image_test_dir, mask_pancreas_test_dir) in zip(self.image_test_dir, self.mask_pancreas_test_dir):
-                filenames_test = sorted([os.path.basename(f) for f in glob(os.path.join(image_test_dir, f"*.{self.file_format}"))])
-                images_test += [os.path.join(image_test_dir, filename) for filename in filenames_test]
+        #     for (image_test_dir, mask_pancreas_test_dir) in zip(self.image_test_dir, self.mask_pancreas_test_dir):
+        #         filenames_test = sorted([os.path.basename(f) for f in glob(os.path.join(image_test_dir, f"*.{self.file_format}"))])
+        #         images_test += [os.path.join(image_test_dir, filename) for filename in filenames_test]
 
-                ## pancreas mask
-                segs_pancreas_test += [os.path.join(mask_pancreas_test_dir, filename) for filename in filenames_test]
+        #         ## pancreas mask
+        #         segs_pancreas_test += [os.path.join(mask_pancreas_test_dir, filename) for filename in filenames_test]
 
-            assert len(segs_pancreas_test)==len(images_test), (f"check mask length: {len(segs_pancreas_test)} vs {len(images_test)}")
+        #     assert len(segs_pancreas_test)==len(images_test), (f"check mask length: {len(segs_pancreas_test)} vs {len(images_test)}")
             
-            ## support a list of seg as masks: pancreas, tumor, etc.
-            segs_test_list = []
-            segs_test_list.append(segs_pancreas_test)
+        #     ## support a list of seg as masks: pancreas, tumor, etc.
+        #     segs_test_list = []
+        #     segs_test_list.append(segs_pancreas_test)
 
 
         logger.info(f"[DATASET GENERATION] PREPARING DATA LOADERS...")
@@ -379,94 +339,94 @@ class DataFactory():
                 prefetch_factor=2
             )
 
-            if self.image_test_dir is not None:
+            # if self.image_test_dir is not None:
 
-                # from monai.transforms import RandSpatialCrop
-                test_imtrans = Compose(
-                    [
-                        # ScaleIntensity(), 
-                        EnsureChannelFirst(),
-                        # RandRotate90(prob=0.5, spatial_axes=(0, 1)),
-                        RandSpatialCrop(
-                            output_size=(args.val_spatial_size, args.val_spatial_size, args.Z_size), 
-                            # crop_size=(self.val_crop_size, self.val_crop_size, args.Z_size), 
-                            # gt_pancreas_location=None, 
-                            has_gt=False,
-                            rescale_niftii=True,
-                        ),
-                    ]
-                )
-                # test_ds = ImageDataset(images_test[::self.test_sample_interval], transform=test_imtrans)
-                test_ds = ImageDataset(images_test[::self.test_sample_interval], [item[::self.test_sample_interval] for item in segs_test_list], transform=test_imtrans, seg_transform=test_imtrans)
-                test_loader = DataLoader(
-                    test_ds, 
-                    batch_size=1, 
-                    num_workers=2, 
-                    pin_memory=torch.cuda.is_available(),
-                    prefetch_factor=2
-            )
+            #     # from monai.transforms import RandSpatialCrop
+            #     test_imtrans = Compose(
+            #         [
+            #             # ScaleIntensity(), 
+            #             EnsureChannelFirst(),
+            #             # RandRotate90(prob=0.5, spatial_axes=(0, 1)),
+            #             RandSpatialCrop(
+            #                 output_size=(args.val_spatial_size, args.val_spatial_size, args.Z_size), 
+            #                 # crop_size=(self.val_crop_size, self.val_crop_size, args.Z_size), 
+            #                 # gt_pancreas_location=None, 
+            #                 has_gt=False,
+            #                 rescale_niftii=True,
+            #             ),
+            #         ]
+            #     )
+            #     # test_ds = ImageDataset(images_test[::self.test_sample_interval], transform=test_imtrans)
+            #     test_ds = ImageDataset(images_test[::self.test_sample_interval], [item[::self.test_sample_interval] for item in segs_test_list], transform=test_imtrans, seg_transform=test_imtrans)
+            #     test_loader = DataLoader(
+            #         test_ds, 
+            #         batch_size=1, 
+            #         num_workers=2, 
+            #         pin_memory=torch.cuda.is_available(),
+            #         prefetch_factor=2
+            # )
 
-        else:
-            """
-            data loading for visualization. No data aug
-            """
-            from monai.data.utils import pad_list_data_collate
+        # else:
+        #     """
+        #     data loading for visualization. No data aug
+        #     """
+        #     from monai.data.utils import pad_list_data_collate
 
-            test_imtrans = Compose(
-                [
-                    EnsureChannelFirst(),
-                    RandSpatialCrop(
-                        output_size=(args.val_spatial_size, args.val_spatial_size, args.Z_size), 
-                        # gt_pancreas_location=None, 
-                        has_gt=False,
-                        rescale_niftii=True,
-                        visualize_all_clips=True
-                    ),
-                ]
-            )
-            train_ds = ImageDataset(images_train[::5], [item[::5] for item in segs_train_list], transform=test_imtrans, seg_transform=test_imtrans)
-            train_sampler = DistributedSampler(train_ds)
-            train_loader = DataLoader(
-                train_ds,
-                batch_size=1,
-                shuffle=False,
-                num_workers=2,
-                # pin_memory=True,
-                sampler=train_sampler,
-                drop_last=True,
-                # prefetch_factor=2,
-                collate_fn=pad_list_data_collate
-            )
-            val_ds = ImageDataset(images_val[::2], [item[::2] for item in segs_val_list], transform=test_imtrans, seg_transform=test_imtrans)
-            val_sampler = DistributedSampler(val_ds)
-            val_loader = DataLoader(
-                val_ds,
-                batch_size=1,
-                shuffle=False,
-                num_workers=2,
-                # pin_memory=True,
-                sampler=val_sampler,
-                drop_last=True,
-                # prefetch_factor=2,
-                collate_fn=pad_list_data_collate
-            )
-            test_ds = ImageDataset(images_test[::10], [item[::10] for item in segs_test_list], transform=test_imtrans, seg_transform=test_imtrans)
-            test_sampler = DistributedSampler(test_ds)
-            test_loader = DataLoader(
-                test_ds,
-                batch_size=1,
-                shuffle=False,
-                num_workers=2,
-                # pin_memory=True,
-                sampler=test_sampler,
-                drop_last=True,
-                # prefetch_factor=2,
-                collate_fn=pad_list_data_collate
-            )
+        #     test_imtrans = Compose(
+        #         [
+        #             EnsureChannelFirst(),
+        #             RandSpatialCrop(
+        #                 output_size=(args.val_spatial_size, args.val_spatial_size, args.Z_size), 
+        #                 # gt_pancreas_location=None, 
+        #                 has_gt=False,
+        #                 rescale_niftii=True,
+        #                 visualize_all_clips=True
+        #             ),
+        #         ]
+        #     )
+        #     train_ds = ImageDataset(images_train[::5], [item[::5] for item in segs_train_list], transform=test_imtrans, seg_transform=test_imtrans)
+        #     train_sampler = DistributedSampler(train_ds)
+        #     train_loader = DataLoader(
+        #         train_ds,
+        #         batch_size=1,
+        #         shuffle=False,
+        #         num_workers=2,
+        #         # pin_memory=True,
+        #         sampler=train_sampler,
+        #         drop_last=True,
+        #         # prefetch_factor=2,
+        #         collate_fn=pad_list_data_collate
+        #     )
+        #     val_ds = ImageDataset(images_val[::2], [item[::2] for item in segs_val_list], transform=test_imtrans, seg_transform=test_imtrans)
+        #     val_sampler = DistributedSampler(val_ds)
+        #     val_loader = DataLoader(
+        #         val_ds,
+        #         batch_size=1,
+        #         shuffle=False,
+        #         num_workers=2,
+        #         # pin_memory=True,
+        #         sampler=val_sampler,
+        #         drop_last=True,
+        #         # prefetch_factor=2,
+        #         collate_fn=pad_list_data_collate
+        #     )
+        #     test_ds = ImageDataset(images_test[::10], [item[::10] for item in segs_test_list], transform=test_imtrans, seg_transform=test_imtrans)
+        #     test_sampler = DistributedSampler(test_ds)
+        #     test_loader = DataLoader(
+        #         test_ds,
+        #         batch_size=1,
+        #         shuffle=False,
+        #         num_workers=2,
+        #         # pin_memory=True,
+        #         sampler=test_sampler,
+        #         drop_last=True,
+        #         # prefetch_factor=2,
+        #         collate_fn=pad_list_data_collate
+        #     )
 
 
 
-        logger.info(f"found training/val/test {len(images_train)}/{len(images_val)}/{len(images_test)} images and training/val {len(segs_train)}/{len(segs_val)} masks. mask can be zero, so len(masks) <= len(images).")
+        logger.info(f"found training/val/test {len(images_train)}/{len(images_val)} images and training/val {len(segs_train)}/{len(segs_val)} masks. mask can be zero, so len(masks) <= len(images).")
         
 
         self.train_ds = train_ds
@@ -489,36 +449,36 @@ class DataFactory():
             self.negative_iter = None
 
     
-    def get_Z_location(self) -> tuple[Dict[str, str], Set[str]]:
-        """
-        get csv file specifying the filenames and related info, and the txt file specifying samples to exclude
-        """
-        # csv_path='/raid/datasets/origin/Z_location.csv', remove_list_path="/raid/datasets/origin/delete_samples.txt"
-        csv_path = os.path.join(self.training_image_dir, "Z_location.csv")
-        remove_list_path = os.path.join(self.training_image_dir, "delete_samples.txt")
+    # def get_Z_location(self) -> tuple[Dict[str, str], Set[str]]:
+    #     """
+    #     get csv file specifying the filenames and related info, and the txt file specifying samples to exclude
+    #     """
+    #     # csv_path='/raid/datasets/origin/Z_location.csv', remove_list_path="/raid/datasets/origin/delete_samples.txt"
+    #     csv_path = os.path.join(self.training_image_dir, "Z_location.csv")
+    #     remove_list_path = os.path.join(self.training_image_dir, "delete_samples.txt")
 
         
-        remove_set = None
-        with open(remove_list_path, "r") as f:
-                files = f.readlines()
-                remove_set = set([item.strip()+f"{'A' if 'A' in self.image_train_dir else 'V'}.nii.gz" for item in files])
+    #     remove_set = None
+    #     with open(remove_list_path, "r") as f:
+    #             files = f.readlines()
+    #             remove_set = set([item.strip()+f"{'A' if 'A' in self.image_train_dir else 'V'}.nii.gz" for item in files])
 
-        df = pd.read_csv(csv_path, sep=',')
-        Z_location = {}
-        for index, row in df.iterrows():
-            columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
-            Z_location[row['Filename']] = {}
-            for col in columns:
-                z_col = row[col][1:-1]
-                z_col = z_col.split(",")
-                start_idx, end_idx = int(z_col[0]), int(z_col[1])
-                interval = end_idx+1-start_idx
-                if interval<=0:
-                    print(f"[Error in mask] {row}. skip..")
-                else:
-                    Z_location[row['Filename']][col] = (start_idx, end_idx, interval)
+    #     df = pd.read_csv(csv_path, sep=',')
+    #     Z_location = {}
+    #     for index, row in df.iterrows():
+    #         columns = ['Mask X location', 'Mask Y location', 'Mask Z location']
+    #         Z_location[row['Filename']] = {}
+    #         for col in columns:
+    #             z_col = row[col][1:-1]
+    #             z_col = z_col.split(",")
+    #             start_idx, end_idx = int(z_col[0]), int(z_col[1])
+    #             interval = end_idx+1-start_idx
+    #             if interval<=0:
+    #                 print(f"[Error in mask] {row}. skip..")
+    #             else:
+    #                 Z_location[row['Filename']][col] = (start_idx, end_idx, interval)
         
-        return Z_location, remove_set
+    #     return Z_location, remove_set
 
 
     """

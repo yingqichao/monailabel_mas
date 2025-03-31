@@ -65,7 +65,7 @@ class Args:
     """
     model testing setting (e.g., input shape, etc.)
     """   
-    test_interval:int = 20
+    test_interval:int = -1
     test_epoch_thresh: int = 500
     test_metric_thresh: float = 0.5
 

@@ -176,13 +176,17 @@ class MetricFactory():
             updated_metrices, updated_losses = None, None
 
             ### UPDATE METRIC
-            predicted_labels = torch.argmax(outputs[k], dim=1)
+            if outputs[k].shape[1] != 1:
+                predicted_labels = torch.argmax(outputs[k], dim=1)
+            else:
+                predicted_labels = torch.round(outputs[k]).int().squeeze()
             correct_predictions = (predicted_labels == v_label).int()
             num_correct = torch.sum(correct_predictions)
 
             ## result stored in self.metrices_per_sample
             updated_metrices = {
                 k: num_correct.item(), 
+                f"{k}_detail": [int(predicted_labels.item()), int(v_label.item())],
                                 }
 
             
@@ -192,5 +196,7 @@ class MetricFactory():
             
 
             metric_sample.add(period=period, metrices=updated_metrices, losses=updated_losses)
-
+        
+            logger_debug.info(f"period: {period}. updated_losses: {updated_losses}. updated_metrices: {updated_metrices}")
+            
     

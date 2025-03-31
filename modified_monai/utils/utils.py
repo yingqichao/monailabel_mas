@@ -63,6 +63,21 @@ initial_args = seg_pancreas_argparse.initial_args
 logger = seg_pancreas_argparse.logger
 logger_debug = seg_pancreas_argparse.logger_debug
 
+from deepspeed.utils import safe_get_full_fp32_param, safe_set_full_fp32_param
+def copy_params(src_engine, dst_engine):
+    # Ensure both engines have identical parameter structures
+    src_params = dict(src_engine.named_parameters())
+    dst_params = dict(dst_engine.named_parameters())
+    
+    for name, dst_param in dst_params.items():
+        src_param = src_params[name]
+        # Get full parameters from source
+        full_src_param = safe_get_full_fp32_param(src_param)
+        # Set full parameters to destination
+        safe_set_full_fp32_param(dst_param, full_src_param)
+        
+    # Synchronize across processes
+    dst_engine._broadcast_model()
 
 def copy_layer_params(module_dict: nn.ModuleDict, source_key, target_key):
     source_layer = module_dict[source_key]

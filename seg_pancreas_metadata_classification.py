@@ -87,7 +87,7 @@ from utils.util import OrderedYaml, get_local_rank
 import seg_pancreas_argparse
 from options.base_args import Args
 from argparse import Namespace
-
+from metric_factory.accuracy_factory import MetricSample
 logger: logging.Logger = seg_pancreas_argparse.logger
 logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
 device = seg_pancreas_argparse.device
@@ -116,6 +116,8 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
     def __init__(
         self #, base_dir=None, mask_pancreas_dir=None,
     ) -> None:
+        self.num_classes_G_phase = 3
+        self.num_classes_kuosan = 3
 
         super().__init__()
 
@@ -127,6 +129,16 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             self.data_factory.prepare_data_typical_3d(use_same_distribution=args.use_same_distribution)
             from metric_factory.accuracy_factory import MetricFactory
             self.metric_factory = MetricFactory()
+            ## prepare backbone_model
+            from model_preparation.model_factory import ModelFactory
+            self.backbone_model_factory = ModelFactory()
+            backbone_model_torch = self.get_backbone_pytorch_model()
+            self.backbone_model_factory.prepare_model(
+                model_torch=backbone_model_torch, 
+                fixed_params=[], #collect_params(model_torch, set(['meta_G_phase', 'meta_kuosan']))
+            )
+            self.backbone_model_factory.switch_to_inference_model()
+
             ## model 
             model_torch = self.get_pytorch_model()
             best_metric = self.model_factory.prepare_model(
@@ -138,6 +150,7 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             # from loss_factory.slicewise_loss_factory import LossFactory
             # self.loss_factory = LossFactory()   
             self.cross_entropy = nn.CrossEntropyLoss()
+            self.l1loss = nn.L1Loss()
             
             from metadata_factory.diagnosis_factory import DiagnosisFactory
             self.diagnosis_factory = DiagnosisFactory()
@@ -154,6 +167,29 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
         """
         self.valid_inference_slices = slice(args.Z_size//3, args.Z_size-args.Z_size//3, 1)
         # self.slices_stride = args.Z_size//3
+    
+    def get_backbone_pytorch_model(self):
+        from modified_monai.nets.Unet import UNet
+        return UNet(
+            spatial_dims=2,
+            input_dims=3,
+            in_channels=1,
+            out_channels=1,
+            channels=(16, 32, 64, 128, 256, 512),
+            strides=(2, 2, 2, 2, 2),
+            num_res_units=2,
+            kernel_size=5,
+            classification=[1],
+            upsample_wrapper=WrapUpsample,
+            downsample_wrapper=WrapDownsample,
+            residual_wrapper=Wrap2p5D,
+            batch_size=args.batch_size,
+            detach_sub_task=args.detach_neg,
+            metadata_classification=[] if not args.metadata else self.metadata_factory.meta_key_words,
+            predict_targets = {'main'},
+            fuse_all=True,
+            pe=True
+        )
     
     def get_pytorch_model(self):
         from modified_monai.nets.Unet import UNet
@@ -172,13 +208,24 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             residual_wrapper=Wrap2p5D,
             batch_size=args.batch_size,
             detach_sub_task=args.detach_neg,
-            metadata_classification=[['meta_G_phase',3], ['meta_kuosan',3]],
+            metadata_classification=[
+                    ['meta_G_phase', self.num_classes_G_phase], 
+                    ['meta_kuosan', self.num_classes_kuosan]
+                ],
             predict_targets = {'main'},
             fuse_all=True,
             pe=True
         )
+    
+    # def on_val_epoch_start(self):
+    #     super().on_val_epoch_start()
+    #     if args.enable_deepspeed:
+    #         self.backbone_model_factory.switch_to_inference_model()
 
-
+    # def on_train_epoch_start(self):
+    #     super().on_train_epoch_start()
+    #     if args.enable_deepspeed:
+    #         self.backbone_model_factory.switch_to_training_model()
     
     @torch.no_grad()
     def inference_for_validation(self):
@@ -192,25 +239,31 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
         input_image = self.batch_data.inputs.main
         with autocast(device_type='cuda', dtype=torch.float32):
             
-            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"})
+            outputs, aux_outputs = self.backbone_model_factory.model(input_image, predict_targets={"main"})
             outputs_main = outputs["main"]
+            subtask_input = aux_outputs["subtask_input"]
             self.batch_data.outputs.main = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
+            
+            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"}, subtask_input=subtask_input.detach())
             output_meta_G = aux_outputs["meta"]["meta_G_phase"]
             output_meta_kuosan = aux_outputs["meta"]["meta_kuosan"]
             
             loss: torch.Tensor = 0
             info = ""
             loss_G = self.cross_entropy(output_meta_G, label_G)
+            # loss_G += self.l1loss(output_meta_G, label_G.float())
             info = f"loss_G: {loss_G.item():.4f}"
-            loss_kuosan = self.cross_entropy(output_meta_kuosan, label_kuosan)
-            info = f"loss_kuosan: {loss_kuosan.item():.4f}"
+            # loss_kuosan = self.cross_entropy(output_meta_kuosan, label_kuosan)
+            # loss_kuosan = self.l1loss(output_meta_kuosan, label_kuosan.float())
+            # info = f"loss_kuosan: {loss_kuosan.item():.4f}"
 
             loss += loss_G
-            loss += loss_kuosan
-            losses = {"main": loss.item(), "G": loss_G.item(), "kuosan": loss_kuosan.item()}
+            # loss += loss_kuosan
+            losses = {"main": loss.item(), 
+                      "G": loss_G.item(), 
+                    #   "kuosan": loss_kuosan.item()
+                      }
 
-            logger_debug.info(f"epoch: {self.epoch}. loss: {loss.item()}. loss_G: {loss_G.item()}. loss_kuosan: {loss_kuosan.item()}")
-            
         
         self.metric_factory.update_metrics(filename=self.batch_data.image_full_name, 
                                            period=args.EVAL,
@@ -251,8 +304,12 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
         losses: Dict[str, float] = None
         with autocast(device_type='cuda', dtype=self.float_type):
 
-            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"})
+            outputs, aux_outputs = self.backbone_model_factory.model(input_image, predict_targets={"main"})
             outputs_main = outputs["main"]
+            subtask_input = aux_outputs["subtask_input"]
+            self.batch_data.outputs.main = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
+            
+            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"}, subtask_input=subtask_input.detach())
             output_meta_G = aux_outputs["meta"]["meta_G_phase"]
             output_meta_kuosan = aux_outputs["meta"]["meta_kuosan"]
             
@@ -261,15 +318,20 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             loss: torch.Tensor = 0
             info = ""
             loss_G = self.cross_entropy(output_meta_G, label_G)
+            # loss_G += self.l1loss(output_meta_G, label_G.float())
             info = f"loss_G: {loss_G.item():.4f}"
-            loss_kuosan = self.cross_entropy(output_meta_kuosan, label_kuosan)
-            info = f"loss_kuosan: {loss_kuosan.item():.4f}"
+            # # loss_kuosan = self.cross_entropy(output_meta_kuosan, label_kuosan)
+            # loss_kuosan = self.l1loss(output_meta_kuosan, label_kuosan.float())
+            # info = f"loss_kuosan: {loss_kuosan.item():.4f}"
 
             loss += loss_G
-            loss += loss_kuosan
-            losses = {"main": loss.item(), "G": loss_G.item(), "kuosan": loss_kuosan.item()}
+            # loss += loss_kuosan
+            losses = {"main": loss.item(), 
+                      "G": loss_G.item(), 
+                    #   "kuosan": loss_kuosan.item()
+                      }
 
-            logger_debug.info(f"epoch: {self.epoch}. loss: {loss.item()}. loss_G: {loss_G.item()}. loss_kuosan: {loss_kuosan.item()}")
+            logger_debug.info(f"epoch: {self.epoch}. loss: {loss.item()}. loss_G: {loss_G.item()}.") # loss_kuosan: {loss_kuosan.item()}")
         
         
         if args.enable_deepspeed:
@@ -308,329 +370,55 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
 
         return loss.item(), info
     
-
     @torch.no_grad()
-    def sliding_window_slicewise_infer(self, model: nn.Module, data: MetaTensor, input_aux: torch.Tensor=None, slices_roi: List[int] = None):
-        # self.valid_inference_slices = slice(args.Z_size//4, args.Z_size-args.Z_size//4, 1)
-        model.eval()
-        slices_per_inference = args.Z_size
-        slices_stride = args.Z_size//3                                                               ## KEEP IT FIXED. only inference center 1/3
-        b, c, h, w, s = data.shape
-        pred_main: MetaTensor = data.clone().zero_()
-        pred_main.data = pred_main.data-10                                                           ## -10 is because if the tensors are zero, after sigmoid they will become thresh
-        pred_main.meta = data.meta.copy()
-        h_start = max(0,(h-args.val_spatial_size)//2)
-        w_start = max(0,(w-args.val_spatial_size)//2)
-        # pred_pancreas: MetaTensor = data.clone().zero_()
-        # slices_main_posneg = torch.zeros((s,1),device=data.device)
+    def visualize_all_predictions(self):
+        # log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode)
+        ckpts_list = [args.pretrain]
 
-        ####### for now we infer all slices. because pancreas pred may have OOD
-        # if slices_roi is None:
-        ## infer all slices
-        max_slices = s ## if we only want to infer some slices
-        begin_idx = max(0,(s-max_slices)//2)
-        end_idx = min(s, begin_idx+max_slices)
-        # else:
-        #     s_begin, s_end = slices_roi
-        #     s_center = (s_begin+s_end)//2
-        #     begin_idx = s_begin-slices_stride
-        #     end_idx = s_end+slices_stride
+        for ckpt_path in ckpts_list:
+            """
+            model loading
+            """
+            print(f"working for model: {ckpt_path}")
 
-        #     begin_idx = max(0, begin_idx)
-        #     end_idx = min(s, end_idx)
+            self.model_factory.switch_to_inference_model(tag=ckpt_path)
+            ckpt_base = ckpt_path.split(".")[0]
 
 
-        for i in tqdm(range(begin_idx, end_idx, slices_stride)):
-            start = min(i, s-slices_per_inference) #max(0, i - 2)
-            end = start+slices_per_inference #min(i+slices_per_inference, s)
+
+            logger.info(f"start visualizing validation set")
+            for idx_val, batch_data in enumerate(tqdm(self.data_factory.val_loader, disable=not self.is_master_process)):
+                batch_data: list = [item.to(device) for item in batch_data]
+                self.preprocessing_with_labels(batch_data, mode=args.EVAL)
+                self.inference_for_validation()
+
+            result_metrices: Dict[str, Dict[str, float]] = self.metric_factory.get_epoch_metrics(period=args.EVAL)
+            # metric: float = result_metrices["main"]["average"]
+            per_sample: Dict[str, MetricSample] = result_metrices["main"]["per_sample"]
+            confusion_matrix_G = np.zeros((self.num_classes_G_phase, self.num_classes_G_phase))
+            confusion_matric_kuosan = np.zeros((self.num_classes_kuosan, self.num_classes_kuosan))
+            acc_main, acc_kuosan = 0, 0
+            for filename, metric_sample in per_sample.items():
+                metric_sample: MetricSample
+                for k in ["main", "kuosan"]:
+                    is_correct = metric_sample.metrices[k][-1]
+                    item = metric_sample.metrices[f"{k}_detail"][-1]
+                    pred, gt = item[0], item[1]
+                    if k == "main":
+                        confusion_matrix_G[gt, pred] += 1
+                        acc_main += is_correct
+                    else:
+                        confusion_matric_kuosan[gt, pred] += 1
+                        acc_kuosan += is_correct
             
-            
-            data_slices = data[:, :, h_start:h_start+args.val_spatial_size, w_start:w_start+args.val_spatial_size, start:end]
-            input_slice = data_slices
+            acc_main /= len(per_sample)
+            acc_kuosan /= len(per_sample)
+            logger_debug.info("confusion_matrix_G:")
+            logger_debug.info(f"{confusion_matrix_G}")
+            logger_debug.info("confusion_matrix_kuosan:")
+            logger_debug.info(f"{confusion_matric_kuosan}")
+            logger_debug.info(f"[Validation Epoch Kpi] Epoch {self.epoch}. validation kpi G: {acc_main}. validation kpi kuosan: {acc_kuosan}")
+            self.metric_factory.print_sample_kpis(period=args.EVAL, epoch="VISUALIZE")
 
-            
-            # Forward pass
-            val_outputs, aux_outputs = model(input_slice, predict_targets={"main"}) 
-            val_outputs_main: torch.Tensor = val_outputs["main"]
-          
-            
-            """
-            Update prediction
-            """
-            pred_main.data[..., h_start:h_start+args.val_spatial_size, w_start:w_start+args.val_spatial_size, start+slices_stride:end-slices_stride] = val_outputs_main[..., slices_stride:-slices_stride].detach()
-            del val_outputs_main
-            torch.cuda.empty_cache()
+
         
-
-        logger.info(f"[DEBUG] size of pred_main: {pred_main.shape}")
-
-        return pred_main #slices_main_posneg
-
-
-
-    @torch.no_grad()
-    def inference_for_visualization(self, data: MetaTensor, input_aux: MetaTensor=None, idx=None):
-        
-        logger.info(f"datashape: {data.shape} {input_aux.shape}")
-        self.model_factory.model.eval()
-        """
-        first input image and zeros, predict pancreas
-        """
-        pred_main = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
-        self.batch_data.outputs.main = self.post_trans(pred_main)
-        
-
-    @torch.no_grad()
-    def inferer(self, data: MetaTensor, labels_main: MetaTensor=None, model: nn.Module=None, new_scale: List[float] = [0.7, 0.7, 1], seg_img: torch.Tensor=None):
-        """
-        inputs:
-        data
-        seg_img: from totalsegmentator, shape would be H W S, without B and C
-        """
-        # import pdb;pdb.set_trace()
-        label_pancreas: MetaTensor = data.clone().zero_()
-        label_pancreas.meta = data.meta.copy()
-        label_pancreas.data = seg_img[None, None]
-
-        filename = data.meta['filename_or_obj']
-        from modified_monai.transforms.rand_slice_crop import rescale_nifti, get_roi
-        if model is None:
-            model = self.model_factory.model
-
-        b, c, h_unscale, w_unscale, s_unscale = data.shape
-        model.eval()
-        logger.info(f"[inferer debug before inference] {data.max()} {data.min()} {data.shape}")
-
-        # (data,) = self.window_adjust(inputs=[data])
-        self.batch_data: Batch_data = Batch_data()
-        self.batch_data.inputs.main = data
-        self.batch_data.labels.pancreas = label_pancreas
-        if labels_main is not None:
-            self.batch_data.labels.main = self.post_trans(labels_main)
-        # self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
-        #                   name=f"{filename}_origin.{args.img_ext}")
-
-
-        ###### rescale niftii and prepare roi from pancreas mask
-
-        affine: torch.Tensor = data.meta.get('affine', None)
-        original_scale = [abs(affine[0,0].item()), abs(affine[1,1].item()), abs(affine[2,2].item())]
-        data = rescale_nifti(img=data, new_scale=new_scale, original_scale=original_scale, filename=filename)
-        label_pancreas = rescale_nifti(img=label_pancreas, new_scale=new_scale, original_scale=original_scale, filename=filename)
-        # if labels_main is not None:
-            # labels_main = rescale_nifti(img=labels_main, new_scale=new_scale, original_scale=original_scale, filename=filename)
-
-        (h_min, h_max), (w_min, w_max), (s_min, s_max) = get_roi(img=label_pancreas[0])
-        h_center, w_center, s_center = (h_min+h_max)//2, (s_min+s_max)//2, (s_min+s_max)//2
-        # s_max, s_min = int((s_max*original_scale[-1])/new_scale[-1]), int((s_min*original_scale[-1])/new_scale[-1])
-
-        ###### since UNET downsampled five times with stride 2, 2-D shape should be divisable by 32
-
-        b, c, orih, oriw, s = data.shape
-        newh = math.ceil(orih/32)*32
-        neww = math.ceil(oriw/32)*32
-        h_left, h_right = (newh-orih)//2, (newh-orih)-(newh-orih)//2
-        w_left, w_right = (neww-oriw)//2, (neww-oriw)-(neww-oriw)//2
-        h, w = newh, neww
-
-        data = F.pad(data, (0,0,w_left,w_right,h_left,h_right,0,0,0,0))
-        # data = F.interpolate(data, size=(h, w, s), mode="trilinear", align_corners=False)
-
-        logger.info(f"{data.min()} {data.max()}")
-        
-        # pred_pancreas: MetaTensor = data.clone().zero_()
-        # self.slices_main_posneg = torch.zeros((s,1),device=data.device)
-        # self.slices_pancreas_posneg = torch.zeros((s,1),device=data.device)
-
-        pred_main: MetaTensor = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None, slices_roi=(s_min, s_max))
-
-        """
-        redo the interpolation
-        """
-        if h_right>0:
-            pred_main = pred_main[..., h_left:-h_right, :, :]
-            data = data[..., h_left:-h_right, :, :]
-        if w_right>0:
-            pred_main = pred_main[..., :, w_left:-w_right, :]
-            data = data[..., :, w_left:-w_right, :]
-        # pred_pancreas = pred_pancreas[..., h_left:-h_right, w_left:-w_right, :]
-        # data = data[..., h_left:-h_right, w_left:-w_right, :]
-
-        """
-        for local debugging
-        """
-        # import pdb;pdb.set_trace()
-        self.batch_data: Batch_data = Batch_data()
-        self.batch_data.inputs.main = data
-        self.batch_data.outputs.main = self.post_trans(pred_main)
-        self.batch_data.labels.pancreas = label_pancreas
-            
-        self.plot_results(idx=0, interval=5, rank=str(get_local_rank()), batch_slicing=slice(None, None, 2), 
-                          name=f"{filename}.{args.img_ext}")
-
-        """
-        redo rescaling of the niftii
-        """
-        # import pdb;pdb.set_trace()
-        pred_main = F.interpolate(pred_main, size=tuple([h_unscale, w_unscale, s_unscale]), mode='trilinear', align_corners=False)
-        # data = F.interpolate(data, size=tuple([h_unscale, w_unscale, s_unscale]), mode='trilinear', align_corners=False)
-    
-
-        return pred_main[0], None
-
-
-    def one_pass(self, inputs_list: List[MetaTensor], 
-                 labels_list: List[MetaTensor], labels_pancreas_list: List[MetaTensor], 
-                 labels_idx_list: List[MetaTensor]=None, labels_pancreas_idx_list: List[MetaTensor]=None, 
-                 info: str="", hyperparam=1, 
-                 slicewise_weight_main: List[MetaTensor]=None, slicewise_weight_pancreas: List[MetaTensor]=None):
-        # self.model_factory.model.train()
-        ## training speed debug
-        with autocast(device_type='cuda', dtype=self.float_type):
-            positive_inputs, negative_inputs = inputs_list[0], inputs_list[1]
-            positive_labels, negative_labels = labels_list[0], labels_list[1]
-            positive_pancreas_labels, negative_pancreas_labels = labels_pancreas_list[0], labels_pancreas_list[1]
-            positive_labels_idx, negative_labels_idx = labels_idx_list[0], labels_idx_list[1]
-            positive_pancreas_labels_idx, negative_pancreas_labels_idx = labels_pancreas_idx_list[0], labels_pancreas_idx_list[1]
-            """
-            one pass for positive sample
-            """
-            # b, c, h, w = positive_inputs.shape
-
-            outputs, aux_outputs = self.model_factory.model(positive_inputs, predict_targets={"main"})
-            outputs_main = outputs["main"]
-            # outputs_pancreas = outputs["pancreas"]
-            # outputs_bin_main = aux_outputs["pos_neg"][0]
-            # outputs_bin_pancreas = aux_outputs["pos_neg"][1]
-            # outputs_slice_idx_main = aux_outputs["pos_neg"][1]
-            # outputs_slice_idx_pancreas = aux_outputs["pos_neg"][2]
-            # lowres_predictions = aux_outputs["lowres_predictions"]
-            ## investigate diff between predictions
-            output_main_temp: MetaTensor = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
-            positive_labels_temp: MetaTensor = positive_labels if not args.enable_sdf else self.post_trans(positive_labels)
-            gt_main_mean = positive_labels_temp.mean()
-            gt_pancreas_mean = positive_pancreas_labels.mean()
-            pred_main_mean = output_main_temp.mean() #, output_pancreas_temp.mean()
-            # output_diff = (output_main_temp-output_pancreas_temp).abs().mean()
-
-
-            loss: torch.Tensor = 0
-            info += f"main_gt:{100*gt_main_mean.item():.5f}/{100*pred_main_mean.item():.5f}, panc_gt:{100*gt_pancreas_mean.item():.5f}"
-
-            """
-            segmenting PNET loss (containing classify pos and neg)
-            """
-            loss, info, (loss_dice, loss_focal) = self.loss_factory.slicewise_segment(loss=loss, info=info, 
-                                                outputs=outputs_main, 
-                                                labels=positive_labels, 
-                                                labels_pancreas=positive_pancreas_labels,
-                                                signature="main",
-                                                hyperparam=1, slicewise_weight=slicewise_weight_main,
-                                                slices=self.valid_inference_slices,
-                                                use_dice_loss=True)
-            # loss, info = self.loss_factory.classificate_positive_negative_slices(loss=loss, info=info, 
-            #                                                         output_classification=outputs_bin_main, 
-            #                                                         labels=positive_labels, 
-            #                                                         slices=self.valid_inference_slices)
-            # loss, info = self.index_l1_prediction(loss, info, outputs_slice_idx_main[:1], positive_labels_idx)
-           
-
-            loss *= hyperparam
-        
-
-        loss_aggregate: torch.Tensor = loss
-        if args.enable_deepspeed:
-            self.model_factory.model.backward(loss_aggregate)
-        else:
-            self.model_factory.scaler.scale(loss_aggregate).backward() 
-
-        losses: Dict[str, float] = {}
-        losses["main"] = loss_aggregate.item()
-        losses["dice"] = loss_dice.item()
-        losses["focal"] = loss_focal.item()
-        return losses, info, outputs_main, None #outputs_pancreas
-
-
-    # @torch.enable_grad()
-    # def inference_for_training_negative(self, epoch, hyperparam=0.5):
-    #     """
-    #     training negative. 
-    #     skip optimizer zero_grad
-    #     """
-    #     self.model.train()
-    #     # import pdb;pdb.set_trace()
-    #     inputs, labels_main, labels_pancreas = self.batch_data.inputs.negative, torch.zeros_like(self.batch_data.labels.main), torch.zeros_like(self.batch_data.labels.pancreas)
-    #     labels_idx = self.batch_data.labels.negative_idx
-    #     b, c, h, w = labels_main.shape
-
-    #     outputs, aux_outputs = self.model(inputs)
-    #     outputs_main = outputs["main"]
-    #     outputs_pancreas = outputs["pancreas"]
-    #     outputs_bin_main = aux_outputs["pos_neg"][0]
-    #     outputs_bin_pancreas = aux_outputs["pos_neg"][1]
-    #     outputs_slice_idx = aux_outputs["pos_neg"][2]
-    #     lowres_predictions = aux_outputs["lowres_predictions"]
-
-    #     loss, info = 0, "-- [log for negative] -- "
-
-    #     enable_main_losses = (args.pretrain is not None or epoch>=self.tumor_wait_epochs)
-    #     ## filter out zero masks (use 2d metric)
-    #     """
-    #     segmenting tumor loss (containing classify pos and neg)
-    #     """
-    #     if enable_main_losses:
-    #         loss, info = self.slicewise_tumor_segment(loss, info, outputs_main,
-    #                                                   loss_fn=self.bce_with_logit_loss)
-    #         loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_main, labels_main)
-    #         loss, info = self.classificate_positive_negative_slices(loss, info, outputs_bin_pancreas, labels_pancreas)
-
-    #         loss, info = self.index_l1_prediction(loss, info, outputs_slice_idx[:1], labels_idx)
-
-    #         if lowres_predictions is not None:
-    #             for idx in range(len(lowres_predictions)):
-    #                 _, _, htmp, wtmp = lowres_predictions[idx]["main"].shape
-    #                 labels_down = F.interpolate(labels_main, size=(htmp, wtmp), mode="bilinear", align_corners=False)
-    #                 loss, info = self.slicewise_tumor_segment(loss, info, lowres_predictions[idx]["main"], 
-    #                                             signature=f"main_{idx}", labels=labels_down, hyperparam=0.5,
-    #                                             loss_fn=self.bce_with_logit_loss)
-    #     """
-    #     segmenting pancreas loss (train all the time)
-    #     """
-    #     if args.pancreas:
-    #         loss, info = self.slicewise_pancreas_segment(loss, info, outputs_pancreas, hyperparam=1,
-    #                                                      loss_fn=self.bce_with_logit_loss)
-    #         if lowres_predictions is not None:
-    #             for idx in range(len(lowres_predictions)):
-    #                 _, _, htmp, wtmp = lowres_predictions[idx]["pancreas"].shape
-    #                 labels_down = F.interpolate(labels_pancreas, size=(htmp, wtmp), mode="bilinear", align_corners=False)
-    #                 loss, info = self.slicewise_pancreas_segment(loss, info, lowres_predictions[idx]["pancreas"],
-    #                                             signature=f"pan_{idx}", labels=labels_down, hyperparam=0.5,
-    #                                             loss_fn=self.bce_with_logit_loss)
-
-    #         # ## positive in pancreas but negative in tumor, add this loss as supervision
-    #         # loss, info = self.slicewise_pancreas_not_tumor_supervision(loss, info, outputs_pancreas)
-        
-    #     """
-    #     metadata classification (commented out for negative training)
-    #     """
-    #     # if args.metadata and enable_main_losses:
-    #     #     loss, info = self.predict_metadata(loss, info, inputs, aux_outputs)
-
-
-    #     # self.scaler.scale(loss).backward()
-    #     # self.scaler.step(self.optimizer) 
-    #     loss *= hyperparam
-    #     loss.backward()#retain_graph=True)
-
-    #     return loss, info
-
-
-if __name__ == "__main__":
-    steps = compute_steps_for_sliding_window(image_size=[544, 544], tile_size=(256, 256), tile_step_size=0.5)
-    print(steps)
-    steps = compute_steps_for_sliding_window(image_size=[547,], tile_size=(96,), tile_step_size=0.5)
-    print(steps)
-
-    gaussian = compute_gaussian(tile_size=(256, 256), sigma_scale=1. / 8, value_scaling_factor=10, device=torch.device('cpu'))
-    print(gaussian)
-    print(gaussian.shape)

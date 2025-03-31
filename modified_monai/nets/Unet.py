@@ -623,91 +623,96 @@ class UNet(nn.Module):
         #     x_masks = x_masks.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
         return x_masks
 
-    def forward(self, x: torch.Tensor, test=False, predict_targets: set=None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, test=False, predict_targets: set=None,
+                subtask_input=None) -> torch.Tensor:
         """
         permute 5d (b, c, h, w, s) into 4d (b*s, c, h, w) is done in model
         """
         b1, c1, h1, w1, d1  = x.shape
-        if self.pe:
-            x = x + self.slicewise_encoding
-
-        if self.dimensions<3:
-            x = x.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
-
-        if predict_targets is None:
-            predict_targets = self.predict_targets
-
-        self.output_encoder.clear()
-        self.output_decoder.clear()
-        x = self.model(x)
         aux_output = {}
-        """
-        lowres shape -> output_decoder: 512*12*12, {{128*24*24, 64*48*48, 32*96*96, 16*192*192}}, 16*384*384
-        """
-        if self.fuse_all:
-            ## ref: https://blog.csdn.net/yumaomi/article/details/125376320
-            assert not self.lowres_prediction, "cannot use fuse_all and lowres_prediction the same time!"
-            lowres_input = self.output_decoder[2:-1]
-            fuse_features = [x]
-            for idx in range(len(lowres_input)): 
-                feat_up = self.lowres_refine_layer[idx](lowres_input[idx])
-                feat_up = F.interpolate(feat_up, x.shape[-2:], mode="bilinear", align_corners=False)
-                fuse_features.append(feat_up)
+        x_masks = {}
+        if subtask_input is None:
+            if self.pe:
+                x = x + self.slicewise_encoding
+
+            if self.dimensions<3:
+                x = x.permute(0, 4, 1, 2, 3).reshape(b1*d1, c1, h1, w1)
+
+            if predict_targets is None:
+                predict_targets = self.predict_targets
+
+            self.output_encoder.clear()
+            self.output_decoder.clear()
+            x = self.model(x)
+            """
+            lowres shape -> output_decoder: 512*12*12, {{128*24*24, 64*48*48, 32*96*96, 16*192*192}}, 16*384*384
+            """
+            if self.fuse_all:
+                ## ref: https://blog.csdn.net/yumaomi/article/details/125376320
+                assert not self.lowres_prediction, "cannot use fuse_all and lowres_prediction the same time!"
+                lowres_input = self.output_decoder[2:-1]
+                fuse_features = [x]
+                for idx in range(len(lowres_input)): 
+                    feat_up = self.lowres_refine_layer[idx](lowres_input[idx])
+                    feat_up = F.interpolate(feat_up, x.shape[-2:], mode="bilinear", align_corners=False)
+                    fuse_features.append(feat_up)
+                # import pdb;pdb.set_trace()
+                x = self.fuse_layer(torch.cat(fuse_features, dim=1))
+
+            elif self.lowres_prediction:
+                lowres_input = self.output_decoder[1:-1]
+                lowres_predictions = []
+                for idx in range(len(lowres_input)): 
+                    prediction_layer = self.lowres_prediction_layer[idx]
+                    x_masks: dict = {
+                        name: self.convert_shape(prediction_layer[name](lowres_input[idx]))
+                        for name in predict_targets
+                    }
+                    lowres_predictions.append(x_masks)
+            
+                aux_output["lowres_predictions"] = lowres_predictions
+
             # import pdb;pdb.set_trace()
-            x = self.fuse_layer(torch.cat(fuse_features, dim=1))
 
-        elif self.lowres_prediction:
-            lowres_input = self.output_decoder[1:-1]
-            lowres_predictions = []
-            for idx in range(len(lowres_input)): 
-                prediction_layer = self.lowres_prediction_layer[idx]
-                x_masks: dict = {
-                    name: self.convert_shape(prediction_layer[name](lowres_input[idx]))
-                    for name in predict_targets
-                }
-                lowres_predictions.append(x_masks)
-        
-            aux_output["lowres_predictions"] = lowres_predictions
+            """
+            independent last layers for different tasks
+            """
+            # import pdb;pdb.set_trace()
+            x_masks: dict = {
+                name: self.convert_shape(self.prediction_layer[name](x))
+                for name in predict_targets
+            }
 
-        # import pdb;pdb.set_trace()
-
-        """
-        independent last layers for different tasks
-        """
-        # import pdb;pdb.set_trace()
-        x_masks: dict = {
-            name: self.convert_shape(self.prediction_layer[name](x))
-            for name in predict_targets
-        }
-
-        # if self.classification is None or len(self.classification)==0:
-        #     return x
+            # if self.classification is None or len(self.classification)==0:
+            #     return x
+            subtask_input = self.output_decoder[-1]
         
         ## training mode
         if len(self.classification)>0:
             # import pdb;pdb.set_trace()
             classification = []
             for idx in range(len(self.classification)):
-                subtask_input = self.output_decoder[-1]
-                subtask_input = subtask_input #.detach() if self.detach_sub_task else subtask_input
+                # subtask_input = self.output_decoder[-1]
+                # subtask_input = subtask_input #.detach() if self.detach_sub_task else subtask_input
                 classification.append(self.aux_pos_neg_class_mlp[idx](subtask_input))
             # return x, classification
             aux_output["pos_neg"] = classification
 
         if len(self.metadata_classification)>0:
             # import pdb;pdb.set_trace()
-            subtask_input = self.output_decoder[-1]
+            # subtask_input = self.output_decoder[-1]
             # subtask_input = subtask_input.detach() if self.detach_sub_task else subtask_input
-            subtask_input = self.aux_meta_class_mlp(subtask_input)
+            aux_mlp_feat = self.aux_meta_class_mlp(subtask_input)
             metadata_classification = {}
             for name in self.aux_metadata_characteristics:
-                metadata_classification[name] = self.aux_metadata_characteristics[name](subtask_input)
+                metadata_classification[name] = self.aux_metadata_characteristics[name](aux_mlp_feat)
             # return x, classification
             aux_output["meta"] = metadata_classification
 
-            aux_output["G"] = self.metadata_G(subtask_input)
-            aux_output["size"] = self.metadata_size(subtask_input)
+            aux_output["G"] = self.metadata_G(aux_mlp_feat)
+            aux_output["size"] = self.metadata_size(aux_mlp_feat)
 
+        aux_output["subtask_input"] = subtask_input
         return x_masks, aux_output
 
 
