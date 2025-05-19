@@ -437,18 +437,20 @@ class Batch_data():
         self.image_full_name = filename
 
         ### hard-coded dataset_name. please consider modify it
-        if "origin" in filename:
+        if "origin" in self.folder_name:
             self.dataset_name = "425" 
-        elif "184file" in filename:
+        elif "184" in self.folder_name:
             self.dataset_name = "184"
-        elif "207file" in filename:
+        elif "207" in self.folder_name:
             self.dataset_name = "207"
-        elif "pdac" in filename:
+        elif "pdac" in self.folder_name:
             self.dataset_name = "pdac"
-        elif "norm" in filename:
+        elif "norm" in self.folder_name:
             self.dataset_name = "normal"
-        elif "beijing" in filename:
+        elif "beijing" in self.folder_name:
             self.dataset_name = "beijing"
+        elif "guangzhou" in self.folder_name:
+            self.dataset_name = "guangzhou"
         else:
             self.dataset_name = "unknown"
             logger.info(f"[!!! Warning] unknown dataset: {filename}")

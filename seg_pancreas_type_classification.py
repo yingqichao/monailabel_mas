@@ -174,7 +174,7 @@ class seg_pancreas_type_classification(seg_pancreas_base):
             batch_size=args.batch_size,
             detach_sub_task=args.detach_neg,
             metadata_classification=[
-                ['meta_type', self.num_classes_types]
+                ['meta_type', self.num_classes_types, 0]
                 ],
             predict_targets = {'main'},
             fuse_all=True,

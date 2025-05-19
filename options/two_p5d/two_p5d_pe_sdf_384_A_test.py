@@ -3,18 +3,16 @@ class Args:
     """
     general
     """
-    mode: str = "metadata_class"                           ## 2d, 2p5d or 3d
+    mode: str = "2p5d_pe_sdf"                           ## 2d, 2p5d or 3d
     ## previous: 17
     ### latest best 0303: RANK 0 EPOCH 322 BEST 0.6543901872695951 (104)
-    pretrain: str = "metadata_class/metadata_class/best_metadata_class_default_metadata_class_forcesave_39.pth"    
+    pretrain: str = "2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104.pth"    
     model: str = "default"                       ## signature for model arch
-    signature: str = "metadata_class_pure_eval"                  ## signature for experiment
+    signature: str = "test_207"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     model_basedir: str = "/raid"
-    strict_load: bool = False
+    strict_load: bool = True
     phase: str = "A"
-
-    use_same_distribution: bool = True
     """
     workflow related
     """
@@ -25,11 +23,11 @@ class Args:
     """
     loss related
     """
-    enable_sdf: bool = False
+    enable_sdf: bool = True
     """
     task related
     """
-    min_tumor_size_required: int = 10
+    min_tumor_size_required: int = 20
     hyperparam_negative: float = 0.2
     norm_intensity: bool = True
     """
@@ -61,7 +59,7 @@ class Args:
     model validation setting (e.g., input shape, etc.)
     """      
 
-    val_interval:int = 10
+    val_interval:int = 5
     val_epoch_thresh: int = -1
     val_spatial_size: int = 384
     """

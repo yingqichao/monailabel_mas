@@ -1,0 +1,18 @@
+Analysis Results for Type: 184
+==================================================
+
+G Phase Results:
+--------------------
+Confusion Matrix:
+[[ 2 26]
+ [ 4 31]]
+Accuracy: 0.5238
+AUC: 0.5500
+
+Kuosan Phase Results:
+--------------------
+Confusion Matrix:
+[[24  4]
+ [13 22]]
+Accuracy: 0.7302
+AUC: 0.7612

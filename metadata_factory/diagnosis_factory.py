@@ -24,6 +24,7 @@ import torch.nn.functional as F
 from options.base_args import Args
 from argparse import Namespace
 import csv
+from utils.util import read_json_to_dict
 
 logger: logging.Logger = seg_pancreas_argparse.logger
 logger_debug: logging.Logger = seg_pancreas_argparse.logger_debug
@@ -45,31 +46,57 @@ class DiagnosisFactory():
     
     def prepare_metadata_G_zhuanyi(self):
         file_paths = {
-            "425": os.path.join(args.dataset_basedir, "datasets/origin/diag_origin.csv"),
-            "184": os.path.join(args.dataset_basedir, "datasets/184file/diag_184.csv"),
-            "207": os.path.join(args.dataset_basedir, "datasets/207file/diag_207.csv"),
+            # "425": os.path.join(args.dataset_basedir, "datasets/origin/diag_origin.csv"),
+            # "184": os.path.join(args.dataset_basedir, "datasets/184file/diag_184.csv"),
+            # "207": os.path.join(args.dataset_basedir, "datasets/207file/diag_207.csv"),
+            "425": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_425_metadata_true.json"),
+            "184": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_184_metadata_true.json"),
+            "207": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_207_metadata.json"),
+            "beijing": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_beijing_metadata_updated.json"),
+            "guangzhou": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_guangzhou_metadata_updated.json"),
+
         }
         file_format="nii.gz"
 
         labels_G, labels_zhuanyi = {}, {}
-        for dataset_name, file_path in file_paths.items():
-            result_G, result_zhuanyi = {}, {}
+        for dataset_name, item in file_paths.items():
+            # result_G, result_zhuanyi = {}, {}
 
-            with open(file_path, mode='r') as file:
-                csv_reader = csv.reader(file)
+            # with open(file_path, mode='r') as file:
+            #     csv_reader = csv.reader(file)
                 
-                for row in csv_reader:
-                    key = row[0]+ args.phase + "." + file_format
+            #     for row in csv_reader:
+            #         key = row[0]+ args.phase + "." + file_format
 
-                    G_phase = int(row[1])-1 if row[1].strip() and "/" not in row[1] else 0
-                    
-                    Z_phase = (1 if int(row[2])==0 else 2) if row[2].strip() and "/" not in row[2] else 0
-                    
-                    result_G[key] = G_phase
-                    result_zhuanyi[key] = Z_phase
+            #         G_phase = int(row[1])-1 if row[1].strip() and "/" not in row[1] else 0
 
-            labels_G[dataset_name] = result_G
-            labels_zhuanyi[dataset_name] = result_zhuanyi
+            #         G_phase = min(G_phase, 1)
+
+            #         Z_phase = (0 if int(row["linba_bool"])==0 else 1) if row["linba_bool"].strip() and "/" not in row["linba_bool"] else 0
+                    
+            #         result_G[key] = G_phase
+            #         result_zhuanyi[key] = Z_phase
+            for row in item.values():
+                key = row["original_name"]
+                G_phase = row["grading"]-1 if isinstance(row["grading"], int) else 0
+                G_phase = min(G_phase, 1)
+                Z_phase = row["linba_bool"] if isinstance(row["linba_bool"], int) else 0
+                Z_phase = min(Z_phase, 1)
+                dataset = row["set"]
+
+                ## due to that beijingold and setxiehe are merged as beijing
+                ## doing a refator here
+                if dataset == "beijingold" or dataset == "setxiehe":
+                    dataset = "beijing"
+
+                result_G = labels_G.setdefault(dataset, {})
+                result_zhuanyi = labels_zhuanyi.setdefault(dataset, {})
+
+                result_G[key] = G_phase
+                result_zhuanyi[key] = Z_phase
+
+            # labels_G[dataset_name] = result_G
+            # labels_zhuanyi[dataset_name] = result_zhuanyi
         
         # import pdb; pdb.set_trace()
         return labels_G, labels_zhuanyi

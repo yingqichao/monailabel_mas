@@ -50,7 +50,7 @@ if __name__ == "__main__":
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler("./sanity_check_pdac_meta_tensor.log", mode='w')
+    file_handler = logging.FileHandler("./sanity_check_beijingold_new.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
@@ -69,20 +69,20 @@ if __name__ == "__main__":
     #     ]
 
     # new_scale: List[float] = [0.7, 0.7, 1]
-    from data_factory.type_classification_factory import DataFactory
+    from data_factory.three_d_slices_factory import DataFactory
     data_factory = DataFactory(
-        image_train_dir=[
-            "changhai_norm",
-            "changhai_pdac",
-            "fudan_pdac",
-            "100norm",
-        ],
-        mask_pancreas_dir = [
-            "changhai_norm",
-            "changhai_pdac",
-            "fudan_pdac",
-            "100norm",
-        ]
+        # image_train_dir=[
+        #     "changhai_norm",
+        #     "changhai_pdac",
+        #     "fudan_pdac",
+        #     "100norm",
+        # ],
+        # mask_pancreas_dir = [
+        #     "changhai_norm",
+        #     "changhai_pdac",
+        #     "fudan_pdac",
+        #     "100norm",
+        # ]
     )
     from modified_monai.transforms.rand_slice_crop import (
             RandSpatialCrop
@@ -104,9 +104,9 @@ if __name__ == "__main__":
                             new_scale=[0.7,0.7,1],
                         )
     
-    data_factory.prepare_data_typical_3d(prefetch_factor=0, train_val_rate=0.9, 
-                                         imtrans=EnsureChannelFirst()
-                            )
+    data_factory.prepare_data_typical_3d() #prefetch_factor=0, train_val_rate=0.9, 
+                                        #  imtrans=EnsureChannelFirst()
+                            # )
     loader = LoadImage(image_only=True)
     from monai.data import MetaTensor
     ### error info
@@ -115,15 +115,15 @@ if __name__ == "__main__":
     # for idx_train, batch_data in enumerate(tqdm(data_factory.train_loader)):
     
     for mask_folder, image_folder in zip([
-        "/raid/datasets/part2503/100norm/nnunet_nifti/A_phase_heart_kidney_liver",
-        "/raid/datasets/part2503/nnunet_changhai_norm/A_heart_kidney_liver",
-        "/raid/datasets/part2503/nnunet_changhai_pdac/A_heart_kidney_liver",
-        "/raid/datasets/part2503/nnunet_fudan_pdac/A_heart_kidney_liver",
+        "/raid/datasets/nc_val_sets/beijingold/Mask_A_SDF_nifti_normed",
+        # "/raid/datasets/part2503/nnunet_changhai_norm/A_heart_kidney_liver",
+        # "/raid/datasets/part2503/nnunet_changhai_pdac/A_heart_kidney_liver",
+        # "/raid/datasets/part2503/nnunet_fudan_pdac/A_heart_kidney_liver",
     ],[
-        "/raid/datasets/part2503/100norm/nnunet_nifti/A_phase",
-        "/raid/datasets/part2503/nnunet_changhai_norm/A",
-        "/raid/datasets/part2503/nnunet_changhai_pdac/A",
-        "/raid/datasets/part2503/nnunet_fudan_pdac/A",
+        "/raid/datasets/nc_val_sets/beijingold/A_heart_kidney_liver",
+        # "/raid/datasets/part2503/nnunet_changhai_norm/A",
+        # "/raid/datasets/part2503/nnunet_changhai_pdac/A",
+        # "/raid/datasets/part2503/nnunet_fudan_pdac/A",
     ]):
         basenames = sorted([os.path.basename(f) for f in glob(os.path.join(mask_folder, f"*.nii.gz"))])
         
@@ -141,9 +141,12 @@ if __name__ == "__main__":
                 # import pdb; pdb.set_trace()
                 transformed_data = imtrans(meta_tensor)
                 logger_debug.info(f"{file_path}: {transformed_data.shape}")
-                
-                item1 = transform(transformed_data)
+                try:
+                    item1 = transform(transformed_data)
+                    logger_debug.info(f"{file_path} after transform: {item1[0].shape}")
                 # item2 = transform(batch_data[0])
+                except Exception as e:
+                    logger_debug.info(f"{file_path} has error! {e}")
 
     idistuils.finalize()
 

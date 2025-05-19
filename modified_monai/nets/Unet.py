@@ -27,7 +27,7 @@ import torch.nn.functional as F
 from modified_monai.nets.util import (
     WrapDownsample, Wrap2p5D, WrapUpsample, WrapDataCollection, WrapReshape
 )
-
+from monai.data.meta_tensor import MetaTensor
 from modified_monai.nets.convolutions import Convolution
 from monai.networks.nets import diffusion_model_unet, spade_diffusion_model_unet, basic_unetplusplus
 
@@ -139,7 +139,8 @@ class UNet(nn.Module):
         predict_targets: set = {'main'},
         lowres_prediction: bool = False,
         fuse_all: bool = False,
-        pe: bool = False
+        pe: bool = False,
+        enable_hack: bool = False, ### this hack is only for G-phase and lymph please remove in the future!
     ) -> None:
         super().__init__()
         self.output_encoder = []
@@ -181,6 +182,7 @@ class UNet(nn.Module):
         self.bias = bias
         self.adn_ordering = adn_ordering
         self.fuse_all = fuse_all
+        self.enable_hack = enable_hack
 
         def _create_block(
             inc: int, outc: int, channels: Sequence[int], strides: Sequence[int], is_top: bool
@@ -306,8 +308,8 @@ class UNet(nn.Module):
                 ds_blocks.append(
                     Convolution(
                         self.dimensions,
-                        self.class_channels*(2**(idx_subclass)),
-                        self.class_channels*(2**(idx_subclass+1)),
+                        self.class_channels*(1**(idx_subclass)),
+                        self.class_channels*(1**(idx_subclass+1)),
                         strides=2 if self.dimensions<3 else [2,2,1],
                         kernel_size=self.kernel_size,
                         act=self.act,
@@ -322,15 +324,15 @@ class UNet(nn.Module):
                     ds_blocks.append(
                         Wrap2p5D(
                             layer=nn.Identity(),
-                            in_channels=self.class_channels*(2**(idx_subclass+1)),
-                            out_channels=self.class_channels*(2**(idx_subclass+1)),
+                            in_channels=self.class_channels*(1**(idx_subclass+1)),
+                            out_channels=self.class_channels*(1**(idx_subclass+1)),
                             batch_size=self.batch_size,
                             num_res_units=1
                         )
                     )
 
             self.aux_meta_class_mlp = nn.Sequential(
-                                *ds_blocks,
+                                *ds_blocks,  ## downsampling blocks
                                 WrapReshape(
                                     dim=self.dimensions, 
                                     layer=[
@@ -342,25 +344,32 @@ class UNet(nn.Module):
                                 )
                             )
 
-            self.aux_metadata_characteristics = nn.ModuleDict({
+            self.aux_metadata_characteristics_imagebackbone = nn.ModuleDict({
                 item[0]: nn.Sequential(
-                    nn.Linear(self.meta_class_channels*(2**4), self.meta_class_channels),
+                    nn.Linear(self.meta_class_channels*(1**4), self.meta_class_channels),
                     nn.SiLU(),
-                    nn.Linear(self.meta_class_channels, int(item[1])),
-                    # nn.Sigmoid()
                 ) for item in metadata_classification
             })
 
-            self.metadata_G = nn.Sequential(
-                    nn.Linear(self.meta_class_channels*(2**4), self.meta_class_channels),
+            self.aux_metadata_characteristics_final = nn.ModuleDict({
+                item[0]: nn.Sequential(
+                    nn.Linear(self.meta_class_channels+int(item[2]), int(item[2])),
                     nn.SiLU(),
-                    nn.Linear(self.meta_class_channels, 3),
-                )
-            self.metadata_size = nn.Sequential(
-                    nn.Linear(self.meta_class_channels*(2**4), self.meta_class_channels),
-                    nn.SiLU(),
-                    nn.Linear(self.meta_class_channels, 1),
-                )
+                    nn.Linear(int(item[2]), int(item[1])),
+                ) for item in metadata_classification
+            })
+
+
+            #### hack only for G-phase and lymph please remove in the future!
+            if self.enable_hack:
+                self.aux_metadata_characteristics_direct = nn.ModuleDict({
+                    item[0]: nn.Sequential(
+                        nn.Linear(int(item[2]), int(item[2])),
+                        nn.SiLU(),
+                        nn.Linear(int(item[2]), int(item[1])),
+                    ) for item in metadata_classification
+                })
+
         """
         for fuse layer
         """
@@ -624,7 +633,7 @@ class UNet(nn.Module):
         return x_masks
 
     def forward(self, x: torch.Tensor, test=False, predict_targets: set=None,
-                subtask_input=None) -> torch.Tensor:
+                subtask_input=None, aux_input: Dict[str, torch.Tensor]=None) -> torch.Tensor:
         """
         permute 5d (b, c, h, w, s) into 4d (b*s, c, h, w) is done in model
         """
@@ -656,8 +665,12 @@ class UNet(nn.Module):
                     feat_up = self.lowres_refine_layer[idx](lowres_input[idx])
                     feat_up = F.interpolate(feat_up, x.shape[-2:], mode="bilinear", align_corners=False)
                     fuse_features.append(feat_up)
-                # import pdb;pdb.set_trace()
-                x = self.fuse_layer(torch.cat(fuse_features, dim=1))
+                
+                x = torch.cat(fuse_features, dim=1) ## typically shaped (96, 16, 384, 384)
+                aux_output["subtask_input"] = x
+                x = self.fuse_layer(x)
+                subtask_input = x
+                
 
             elif self.lowres_prediction:
                 lowres_input = self.output_decoder[1:-1]
@@ -672,6 +685,8 @@ class UNet(nn.Module):
             
                 aux_output["lowres_predictions"] = lowres_predictions
 
+                subtask_input = None
+
             # import pdb;pdb.set_trace()
 
             """
@@ -683,9 +698,11 @@ class UNet(nn.Module):
                 for name in predict_targets
             }
 
-            # if self.classification is None or len(self.classification)==0:
-            #     return x
-            subtask_input = self.output_decoder[-1]
+        else:
+            ### directly use the hierarchical features from the backbone
+            subtask_input = self.fuse_layer(subtask_input)
+
+
         
         ## training mode
         if len(self.classification)>0:
@@ -702,17 +719,26 @@ class UNet(nn.Module):
             # import pdb;pdb.set_trace()
             # subtask_input = self.output_decoder[-1]
             # subtask_input = subtask_input.detach() if self.detach_sub_task else subtask_input
+            # import pdb;pdb.set_trace()
             aux_mlp_feat = self.aux_meta_class_mlp(subtask_input)
-            metadata_classification = {}
-            for name in self.aux_metadata_characteristics:
-                metadata_classification[name] = self.aux_metadata_characteristics[name](aux_mlp_feat)
+            metadata_classification, metadata_classification_direct = {}, {}
+            for name in self.aux_metadata_characteristics_imagebackbone:
+                ### downsample image features
+                metaclass_input = self.aux_metadata_characteristics_imagebackbone[name](aux_mlp_feat)
+                ### concatenate it with aux info
+                if name in aux_input:
+                    metaclass_input = torch.cat([aux_input[name], metaclass_input], dim=1)
+                else:
+                    metaclass_input = metaclass_input
+                ### final one-layered mlp
+                metadata_classification[name] = self.aux_metadata_characteristics_final[name](metaclass_input)
+                if self.enable_hack:
+                    metadata_classification_direct[name] = self.aux_metadata_characteristics_direct[name](aux_input[name])
             # return x, classification
             aux_output["meta"] = metadata_classification
+            aux_output["meta_direct"] = metadata_classification_direct
 
-            aux_output["G"] = self.metadata_G(aux_mlp_feat)
-            aux_output["size"] = self.metadata_size(aux_mlp_feat)
 
-        aux_output["subtask_input"] = subtask_input
         return x_masks, aux_output
 
 

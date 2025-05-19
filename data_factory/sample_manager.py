@@ -16,31 +16,50 @@ class SampleManager:
 
         self.image_path = {
             "425": os.path.join(args.dataset_basedir, f"datasets/origin/images_{args.phase}"),
-            "184": os.path.join(args.dataset_basedir, f"datasets/184file/images_{args.phase}"),
-            "207": os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}"),
+            # "184": os.path.join(args.dataset_basedir, f"datasets/184file/images_{args.phase}"),
+            # "207": os.path.join(args.dataset_basedir, f"datasets/207file/images_{args.phase}"),
+
             "100norm": os.path.join(args.dataset_basedir, f"datasets/part2503/100norm/nnunet_nifti/A_phase"), # 100
             "changhai_norm": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_norm/A"), # 200
             "changhai_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_pdac/A"), # 200
             "fudan_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_fudan_pdac/A"), # 145
-            "beijing_old": os.path.join(args.dataset_basedir, f"datasets/dataset_beijing/beizhong_old/images_A"),
+            #### new data  from nc_val_sets
+            "184": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/184/images_{args.phase}"),
+            "207": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/207/images_{args.phase}"),
+            "beijing": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/beijing/images_{args.phase}"),
+            "guangzhou": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/guangzhou/images_{args.phase}"),
+            "setxiehe": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/xiehe/images_{args.phase}"),
+            "beijingold": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/beijingold/images_{args.phase}"),
         }
 
         self.mask_path = {
             "425": os.path.join(args.dataset_basedir, f"datasets/origin/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
-            "184": os.path.join(args.dataset_basedir, f"datasets/184file/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
-            "207": os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
-            "beijing_old": os.path.join(args.dataset_basedir, f"datasets/dataset_beijing/beizhong_old/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            # "184": os.path.join(args.dataset_basedir, f"datasets/184file/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            # "207": os.path.join(args.dataset_basedir, f"datasets/207file/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            #### new data  from nc_val_sets
+            "184": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/184/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            "207": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/207/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            "beijing": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/beijing/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            "guangzhou": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/guangzhou/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            "setxiehe": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/xiehe/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
+            "beijingold": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/beijingold/Mask_{args.phase}{'_SDF_nifti_normed' if args.enable_sdf else ''}"),
         }
 
         self.mask_pancreas_path = {
             "425": os.path.join(args.dataset_basedir, f"datasets/origin/{args.phase}_hrt_kid_liv_pan"),
-            "184": os.path.join(args.dataset_basedir, f"datasets/184file/{args.phase}_hrt_kid_liv_pan"),
-            "207": os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan"),
+            # "184": os.path.join(args.dataset_basedir, f"datasets/184file/{args.phase}_hrt_kid_liv_pan"),
+            # "207": os.path.join(args.dataset_basedir, f"datasets/207file/{args.phase}_hrt_kid_liv_pan"),
             "100norm": os.path.join(args.dataset_basedir, f"datasets/part2503/100norm/nnunet_nifti/A_phase_heart_kidney_liver"),
             "changhai_norm": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_norm/A_heart_kidney_liver"),
             "changhai_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_changhai_pdac/A_heart_kidney_liver"),
             "fudan_pdac": os.path.join(args.dataset_basedir, f"datasets/part2503/nnunet_fudan_pdac/A_heart_kidney_liver"),
-            "beijing_old": os.path.join(args.dataset_basedir, f"datasets/dataset_beijing/beizhong_old/A_heart_kidney_liver"),
+            #### new data  from nc_val_sets
+            "184": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/184/{args.phase}_heart_kidney_liver"),
+            "207": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/207/{args.phase}_heart_kidney_liver"),
+            "beijing": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/beijing/{args.phase}_heart_kidney_liver"),
+            "guangzhou": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/guangzhou/{args.phase}_heart_kidney_liver"),
+            "setxiehe": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/xiehe/{args.phase}_heart_kidney_liver"),
+            "beijingold": os.path.join(args.dataset_basedir, f"datasets/nc_val_sets/beijingold/{args.phase}_heart_kidney_liver"),
         }
 
         self.kpi_sample = {
@@ -55,15 +74,16 @@ class SampleManager:
                 468, 469,
             }},
             "207": {str(item)+f"{args.phase}.{file_format}" for item in {
-                122, 129, 173, 197, 214,
-                123, 144, 174, 201, 215,
-                124, 160, 182, 203, 218,
-                128, 166, 195, 207, 223,
+                # 122, 129, 173, 197, 214,
+                # 123, 144, 174, 201, 215,
+                # 124, 160, 182, 203, 218,
+                # 128, 166, 195, 207, 223,
             }},
             "184": {str(item)+f"{args.phase}.{file_format}" for item in {
 
             }},
-            "beijing_old":{},
+            "beijing":{},
+            "guangzhou":{},
         }
 
         self.tumor_too_small_sample = {
@@ -77,7 +97,8 @@ class SampleManager:
             "184": {str(item)+f"{args.phase}.{file_format}" for item in {
 
             }},
-            "beijing_old":{},
+            "beijing":{},
+            "guangzhou":{},
         }
 
         self.error_sample = {
@@ -96,18 +117,19 @@ class SampleManager:
             },
             "207": {
                 "A":{str(item)+f"A.{file_format}" for item in {
-                    86, 134, 156, 136,
+                    # 86, 134, 156, 136,
                 }},
                 "V":{str(item)+f"V.{file_format}" for item in {
-                    86, 134, 156, 136,
+                    # 86, 134, 156, 136,
                 }},
             },
             "184": {
                 "A":{str(item)+f"{args.phase}.{file_format}" for item in {
-                    171, 172, 173, 174, 175,
+                    # 171, 172, 173, 174, 175,
+                    1, 
                 }},
                 "V":{str(item)+f"{args.phase}.{file_format}" for item in {
-                    171, 172, 173, 174, 175,
+                    # 171, 172, 173, 174, 175,
                 }},
             },
             "changhai_norm":{
@@ -126,7 +148,11 @@ class SampleManager:
                 "A":{},
                 "V":{},
             },
-            "beijing_old":{
+            "beijing":{
+                "A":{},
+                "V":{},
+            },
+            "guangzhou":{
                 "A":{},
                 "V":{},
             },
@@ -152,6 +178,7 @@ class SampleManager:
             "184": {str(item)+f"{args.phase}.{file_format}" for item in {
                 
             }},
-            "beijing_old":{}
+            "beijing":{},
+            "guangzhou":{},
         }
 

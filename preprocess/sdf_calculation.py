@@ -27,7 +27,7 @@ if __name__ == "__main__":
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler("./sdf_origin_V_1.log", mode='w')
+    file_handler = logging.FileHandler("./archived_logs/preprocess/sdf_beijing_A.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
@@ -73,13 +73,13 @@ if __name__ == "__main__":
     
 
     image_dirs = [
-        "/raid/datasets/dataset_beijing/beizhong_old/Mask_A",
+        "/raid/datasets/nc_val_sets/beijing/masks_A",
         # "/raid/datasets/207_mask_part",
         # "/raid/datasets/184file/images_A",
         # "/raid/datasets/207file/images_A2",
         ]
     out_dirs = [
-        "/raid/datasets/dataset_beijing/beizhong_old/Mask_A_SDF_nifti_normed",
+        "/raid/datasets/nc_val_sets/beijing/A_SDF_nifti_normed",
         # "/raid/datasets/184file_SDF_nitfi_normed",
         # "/raid/datasets/207file_SDF_nitfi_normed"
         ]

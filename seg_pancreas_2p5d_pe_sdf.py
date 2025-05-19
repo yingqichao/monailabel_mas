@@ -117,7 +117,7 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
             self.prepare_training_materials()
         else:
             logger.info("Preparing model... (not preparing other training materials)")
-            best_metric = self.model_factory.prepare_model(model_torch=self.get_pytorch_model())
+            best_metric = self.model_factory.prepare_model(model_torch=self.get_pytorch_model(), tag=args.pretrain)
             if best_metric is not None:
                 self.best_metric = best_metric
         
@@ -348,21 +348,21 @@ class seg_pancreas_2p5d_pe(seg_pancreas_base):
 
     @torch.no_grad()
     def inference_for_visualization(self, data: MetaTensor, input_aux: MetaTensor=None, idx=None):
-        
-        logger.info(f"datashape: {data.shape} {input_aux.shape}")
-        self.model_factory.model.eval()
-        """
-        first input image and zeros, predict pancreas
-        """
-        pred_main = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
-        self.batch_data.outputs.main_soft = self.post_trans_soft(pred_main)
-        self.batch_data.outputs.main = self.post_trans(pred_main)
-        if args.enable_sdf:
-            self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
+        with autocast(device_type='cuda', dtype=torch.float32):
+            logger.info(f"datashape: {data.shape} {input_aux.shape}")
+            self.model_factory.model.eval()
+            """
+            first input image and zeros, predict pancreas
+            """
+            pred_main = self.sliding_window_slicewise_infer(model=self.model_factory.model, data=data, input_aux=None)
+            self.batch_data.outputs.main_soft = self.post_trans_soft(pred_main)
+            self.batch_data.outputs.main = self.post_trans(pred_main)
+            # if args.enable_sdf:
+            #     self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
 
-        ## posttrans according to adjusted mask
-        valid_slices = (self.batch_data.labels.main.sum(dim=(2,3))>10).unsqueeze(2).unsqueeze(3)
-        self.batch_data.outputs.main = torch.where(valid_slices, self.batch_data.outputs.main, torch.zeros_like(self.batch_data.outputs.main))
+            ## posttrans according to adjusted mask
+            valid_slices = (self.post_trans(self.batch_data.labels.main).sum(dim=(2,3))>10).unsqueeze(2).unsqueeze(3)
+            self.batch_data.outputs.main = torch.where(valid_slices, self.batch_data.outputs.main, torch.zeros_like(self.batch_data.outputs.main))
         
 
     @torch.no_grad()

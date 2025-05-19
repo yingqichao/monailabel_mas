@@ -12,13 +12,13 @@ class Args:
     signature: str = "metadata_class"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     model_basedir: str = "/raid"
-    strict_load: bool = False
+    strict_load: bool = True
     phase: str = "A"
 
     use_same_distribution: bool = False
 
-    backbone_pretrainnv: str = "2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104.pth"
-    
+    backbone_pretrain: str = "2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104.pth"
+    feat_crop: bool = False
     """
     workflow related
     """
@@ -29,7 +29,7 @@ class Args:
     """
     loss related
     """
-    enable_sdf: bool = False
+    enable_sdf: bool = True
     """
     task related
     """

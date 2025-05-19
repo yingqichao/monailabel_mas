@@ -72,7 +72,7 @@ def calculate_dice(pred, gt):
     union = np.sum(pred) + np.sum(gt)
     if union == 0:
         return 0.0
-    return 2.0 * intersection / union
+    return 2.0 * intersection / (union+1e-6)
 
 def calculate_roi_dice(pred, gt):
     """计算ROI区域的Dice系数（只考虑包含标签的切片）"""
@@ -89,8 +89,8 @@ def calculate_precision_recall(pred, gt):
     false_positive = np.sum(pred) - true_positive
     false_negative = np.sum(gt) - true_positive
     
-    precision = true_positive / (true_positive + false_positive) if (true_positive + false_positive) > 0 else 0
-    recall = true_positive / (true_positive + false_negative) if (true_positive + false_negative) > 0 else 0
+    precision = true_positive / (true_positive + false_positive + 1e-6) if (true_positive + false_positive) > 0 else 0
+    recall = true_positive / (true_positive + false_negative + 1e-6) if (true_positive + false_negative) > 0 else 0
     
     return precision, recall
 
@@ -113,7 +113,7 @@ def calculate_iou(pred, gt):
     """计算IoU"""
     intersection = np.sum(pred * gt)
     union = np.sum(pred) + np.sum(gt) - intersection
-    return intersection / union if union > 0 else 0
+    return intersection / (union+1e-6) if union > 0 else 0
 
 def calculate_iou_accuracy(pred, gt, thresholds):
     """计算不同IoU阈值下的准确率"""
@@ -272,7 +272,7 @@ def evaluate_segmentation(pred_dir, gt_dir, output_dir, threshold=0.5, save_indi
     # 计算不同IoU阈值下的准确率
     iou_results = {}
     for threshold in iou_thresholds:
-        accuracy = sum(1 for acc in iou_accuracies if acc[threshold] == 1) / len(iou_accuracies)
+        accuracy = sum(1 for acc in iou_accuracies if acc[threshold] == 1) / (len(iou_accuracies)+1e-6)
         iou_results[threshold] = accuracy
     
     # 保存IoU准确率
@@ -397,9 +397,8 @@ def main():
     parser.add_argument('--prob_dir', default=None, help='概率图目录（用于ROC和PR曲线）')
     parser.add_argument('--threshold', type=float, default=0.5, help='分割阈值')
     parser.add_argument('--save_individual', action='store_true', help='保存每个案例的单独评估结果')
-    
     args = parser.parse_args()
-    
+    os.makedirs(args.output_dir, exist_ok=True)
     evaluate_segmentation(
         args.pred_dir,
         args.gt_dir,

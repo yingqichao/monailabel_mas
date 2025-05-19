@@ -40,6 +40,7 @@ from monai.transforms import (
     RandRotate90,
     # RandSpatialCrop,
     ScaleIntensity,
+    KeepLargestConnectedComponent,
 )
 from monai.data.image_reader import (
     ImageReader,
@@ -116,8 +117,8 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
     def __init__(
         self #, base_dir=None, mask_pancreas_dir=None,
     ) -> None:
-        self.num_classes_G_phase = 3
-        self.num_classes_kuosan = 3
+        self.num_classes_G_phase = 2
+        self.num_classes_kuosan = 2
 
         super().__init__()
 
@@ -135,14 +136,18 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             backbone_model_torch = self.get_backbone_pytorch_model()
             self.backbone_model_factory.prepare_model(
                 model_torch=backbone_model_torch, 
+                tag=args.backbone_pretrain,
                 fixed_params=[], #collect_params(model_torch, set(['meta_G_phase', 'meta_kuosan']))
             )
+            log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode, args.signature)                   ### force save training model
+            self.backbone_model_factory.save_model(log_ckpt_dir, "Inference.pth", epoch=self.epoch)       ### STORE A TEMP MODEL FOR INFERENCE
             self.backbone_model_factory.switch_to_inference_model()
 
             ## model 
             model_torch = self.get_pytorch_model()
             best_metric = self.model_factory.prepare_model(
                 model_torch=model_torch, 
+                tag=args.pretrain,
                 fixed_params=[], #collect_params(model_torch, set(['meta_G_phase', 'meta_kuosan']))
             )
             if best_metric is not None:
@@ -150,6 +155,7 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             # from loss_factory.slicewise_loss_factory import LossFactory
             # self.loss_factory = LossFactory()   
             self.cross_entropy = nn.CrossEntropyLoss()
+            self.binary_cross_entropy_with_logit = nn.BCEWithLogitsLoss()
             self.l1loss = nn.L1Loss()
             
             from metadata_factory.diagnosis_factory import DiagnosisFactory
@@ -166,6 +172,17 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
         valid slices are only the 1/3 slices in the middle of each inference
         """
         self.valid_inference_slices = slice(args.Z_size//3, args.Z_size-args.Z_size//3, 1)
+        self.post_trans_pred = Compose(
+                [
+                    Activations(sigmoid=True), 
+                    AsDiscrete(threshold=0.5),
+                    KeepLargestConnectedComponent(
+                        applied_labels=[1],  # Apply to label 1 (e.g., tumor)
+                        connectivity=3,      # 3D connectivity for volumetric data
+                        num_components=1     # Keep only the largest component),
+                    )
+                ]
+            )
         # self.slices_stride = args.Z_size//3
     
     def get_backbone_pytorch_model(self):
@@ -188,7 +205,8 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             metadata_classification=[] if not args.metadata else self.metadata_factory.meta_key_words,
             predict_targets = {'main'},
             fuse_all=True,
-            pe=True
+            pe=True,
+            enable_hack=False,
         )
     
     def get_pytorch_model(self):
@@ -209,12 +227,13 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             batch_size=args.batch_size,
             detach_sub_task=args.detach_neg,
             metadata_classification=[
-                    ['meta_G_phase', self.num_classes_G_phase], 
-                    ['meta_kuosan', self.num_classes_kuosan]
+                    ['meta_G_phase', self.num_classes_G_phase, 4],  # last digit denote aux_input, which is 3d bbx
+                    ['meta_kuosan', self.num_classes_kuosan, 4]
                 ],
             predict_targets = {'main'},
             fuse_all=True,
-            pe=True
+            pe=True,
+            enable_hack=True,
         )
     
     # def on_val_epoch_start(self):
@@ -241,35 +260,71 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             
             outputs, aux_outputs = self.backbone_model_factory.model(input_image, predict_targets={"main"})
             outputs_main = outputs["main"]
-            subtask_input = aux_outputs["subtask_input"]
-            self.batch_data.outputs.main = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
+            max_sdf_value = outputs_main.max().item()
+            last_feat = aux_outputs["subtask_input"]
+            self.batch_data.outputs.main = self.post_trans_pred(outputs_main)
+
+            if args.feat_crop:
+                subtask_input, bbx_info = self.get_roi(feat=last_feat.detach(),
+                                            masks=[
+                                                self.batch_data.outputs.main,
+                                                self.batch_data.labels.pancreas,
+                                                ],
+                                            max_sdf_value=max_sdf_value,
+                                            )
+                bbx_info = torch.tensor(bbx_info, device=self.batch_data.inputs.main.device).unsqueeze(0)
+            else:
+                subtask_input = last_feat.detach()
+
+            del last_feat
+            import gc
+            gc.collect()  # Force garbage collection
+            torch.cuda.empty_cache()  # Release unused GPU memory
             
-            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"}, subtask_input=subtask_input.detach())
-            output_meta_G = aux_outputs["meta"]["meta_G_phase"]
-            output_meta_kuosan = aux_outputs["meta"]["meta_kuosan"]
+            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"}, subtask_input=subtask_input, 
+                                                            aux_input={"meta_G_phase": bbx_info, "meta_kuosan": bbx_info})
+            output_meta_G = aux_outputs["meta"]["meta_G_phase"][:,:1]
+            output_meta_kuosan = aux_outputs["meta"]["meta_kuosan"][:,:1]
+            output_meta_G_direct = aux_outputs["meta_direct"]["meta_G_phase"][:,:1]
+            output_meta_kuosan_direct = aux_outputs["meta_direct"]["meta_kuosan"][:,:1]
             
             loss: torch.Tensor = 0
             info = ""
-            loss_G = self.cross_entropy(output_meta_G, label_G)
-            # loss_G += self.l1loss(output_meta_G, label_G.float())
+            label_G = label_G.unsqueeze(-1).float()
+            label_kuosan = label_kuosan.unsqueeze(-1).float()
+            loss_G = self.binary_cross_entropy_with_logit(output_meta_G, label_G)
+            loss_G_direct = self.binary_cross_entropy_with_logit(output_meta_G_direct, label_G)
             info = f"loss_G: {loss_G.item():.4f}"
-            # loss_kuosan = self.cross_entropy(output_meta_kuosan, label_kuosan)
-            # loss_kuosan = self.l1loss(output_meta_kuosan, label_kuosan.float())
-            # info = f"loss_kuosan: {loss_kuosan.item():.4f}"
+            info = f"loss_G_direct: {loss_G_direct.item():.4f}"
+            loss_kuosan = self.binary_cross_entropy_with_logit(output_meta_kuosan, label_kuosan)
+            loss_kuosan_direct = self.binary_cross_entropy_with_logit(output_meta_kuosan_direct, label_kuosan)
+            info = f"loss_kuosan: {loss_kuosan.item():.4f}"
+            info = f"loss_kuosan_direct: {loss_kuosan_direct.item():.4f}"
+
+            output_meta_G = torch.sigmoid(output_meta_G)
+            output_meta_kuosan = torch.sigmoid(output_meta_kuosan)
+            output_meta_G_direct = torch.sigmoid(output_meta_G_direct)
+            output_meta_kuosan_direct = torch.sigmoid(output_meta_kuosan_direct)
 
             loss += loss_G
-            # loss += loss_kuosan
+            #### add hyperparam to weight the loss for linba balance
+            loss += (0.2 if label_kuosan==0 else 1.) * loss_kuosan 
             losses = {"main": loss.item(), 
                       "G": loss_G.item(), 
-                    #   "kuosan": loss_kuosan.item()
+                      "kuosan": loss_kuosan.item(),
+                      "G_direct": loss_G_direct.item(),
+                      "kuosan_direct": loss_kuosan_direct.item(),
                       }
 
-        
+        info = bbx_info
         self.metric_factory.update_metrics(filename=self.batch_data.image_full_name, 
                                            period=args.EVAL,
-                                           outputs={"main": output_meta_G, "kuosan": output_meta_kuosan},
-                                           labels={"main": label_G, "kuosan": label_kuosan},
+                                           outputs={"main": output_meta_G, "kuosan": output_meta_kuosan, 
+                                                    "main_direct": output_meta_G_direct, "kuosan_direct": output_meta_kuosan_direct},
+                                           labels={"main": label_G, "kuosan": label_kuosan,
+                                                    "main_direct": label_G, "kuosan_direct": label_kuosan},
                                            losses=losses,
+                                           info=info,
                                            )
 
         
@@ -281,10 +336,95 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
             inputs, labels_pancreas = self.batch_data.inputs.main, self.batch_data.labels.pancreas
             val_outputs, _ = self.model_factory.model(inputs, predict_targets={"main"}) #sliding_window_inference(val_images, roi_size, sw_batch_size, model)
 
-            val_outputs_main = self.post_trans(val_outputs["main"])
+            val_outputs_main = self.post_trans_pred(val_outputs["main"])
             
             self.batch_data.outputs.main = val_outputs_main
     
+
+    def get_roi(self, feat: MetaTensor, masks: List[MetaTensor], 
+                output_size: List[int]=(128,128,64), scale: List[float] = [0.7, 0.7, 1],
+                max_sdf_value: int = 0):
+        """
+        differences with that in rand_crop
+        - mask here is B C H W S -> C H W S
+        - mask is post sigmoid
+        """
+        # import pdb; pdb.set_trace()
+        # max_sdf_value = 0
+        bbx_info = [(0,0,0,0), (0,0,0,0), (0,0,0,0)]
+        for idx_mask, mask in enumerate(masks):
+            
+            ## remove batch dimension
+            mask = mask[0]
+            ## remove channel dimension
+            collapsed_mask = mask[0]
+            # Find the first and last indices in each dimension where the sum is >= threshold
+            h_sum = collapsed_mask.sum(dim=(1, 2))
+            w_sum = collapsed_mask.sum(dim=(0, 2))
+            s_sum = collapsed_mask.sum(dim=(0, 1))
+
+            thresh = 20 #args.min_tumor_size_required
+            h_indices = torch.nonzero(h_sum >= thresh).squeeze()
+            w_indices = torch.nonzero(w_sum >= thresh).squeeze()
+            s_indices = torch.nonzero(s_sum >= thresh).squeeze()
+
+            # Get the first and last indices for each dimension
+            try:
+                h_min, h_max = h_indices[0].item(), h_indices[-1].item()
+                w_min, w_max = w_indices[0].item(), w_indices[-1].item()
+                s_min, s_max = s_indices[0].item(), s_indices[-1].item()
+            except Exception as e:
+                logger.info("no tumor detected. use pancreas mask.")
+                continue
+
+            # (h_min, h_max), (w_min, w_max), (s_min, s_max)
+            idx_info = [
+                (h_min, h_max, (h_min+h_max)//2, h_max-h_min),
+                (w_min, w_max, (w_min+w_max)//2, w_max-w_min),
+                (s_min, s_max, (s_min+s_max)//2, s_max-s_min)
+            ]
+            if idx_mask==0:
+                bbx_info = idx_info
+
+            #### crop
+            mask_size = mask.shape[1:] 
+            rnd_begin = [0, 0, 0]
+            ## for x-y, crop a random size within original shape and required roi size
+            ## and then interpolate to the roi size
+            bbx, bbx_cropped = [], []
+
+            for idx in range(3):      
+                """
+                maximally ensure that the roi is centered in the input
+                the np.random.randint part is a perturbation
+                """
+                idx_start, idx_end, idx_center, interval = idx_info[idx]
+                bbx.append((idx_start,idx_end))
+                rnd_center = np.random.randint(idx_center-output_size[idx]//8, 
+                                            idx_center+output_size[idx]//8)
+                
+                rnd_begin[idx] = max(0, idx_center-output_size[idx]//2)
+                
+                rnd_begin[idx] = min(mask_size[idx]-output_size[idx], rnd_begin[idx])
+                rnd_begin[idx] = max(0, rnd_begin[idx])
+                bbx_cropped.append((rnd_begin[idx], rnd_begin[idx]+output_size[idx]))
+
+            logger.info(f"RANK {get_local_rank()} [MetaCrop] Size {mask_size} rnd_begin: {rnd_begin} Cropped: {bbx_cropped} Bbx: {bbx}")
+            
+            ## feat is in shape S C H W
+            feat_cropped = feat.as_tensor()[
+                                    rnd_begin[2]:rnd_begin[2]+output_size[2],
+                                    :,
+                                    rnd_begin[0]:rnd_begin[0]+output_size[0],
+                                    rnd_begin[1]:rnd_begin[1]+output_size[1],
+                                    ]
+
+            scaled_bbx = [item[-1]*s for item, s in zip(bbx_info, scale)]
+            aux_info = scaled_bbx + [max_sdf_value]
+            logger.info(f"RANK {get_local_rank()} [MetaAuxInfo] : {aux_info}")
+            return feat_cropped, aux_info
+        
+        raise NotImplementedError("Error in the masks provided in get_roi (meta_classification)")
 
     @torch.enable_grad()
     def inference_for_training(self):
@@ -306,32 +446,63 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
 
             outputs, aux_outputs = self.backbone_model_factory.model(input_image, predict_targets={"main"})
             outputs_main = outputs["main"]
-            subtask_input = aux_outputs["subtask_input"]
-            self.batch_data.outputs.main = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
+            max_sdf_value = outputs_main.max().item()
+            last_feat = aux_outputs["subtask_input"]
+            self.batch_data.outputs.main = self.post_trans_pred(outputs_main)
+
+            if args.feat_crop:
+                subtask_input, bbx_info = self.get_roi(feat=last_feat.detach(),
+                                            masks=[
+                                                self.batch_data.outputs.main,
+                                                self.batch_data.labels.pancreas,
+                                                ],
+                                            max_sdf_value=max_sdf_value,
+                                            )
+                bbx_info = torch.tensor(bbx_info, device=self.batch_data.inputs.main.device).unsqueeze(0)
+            else:
+                subtask_input = last_feat.detach()
+
+            del last_feat
+            import gc
+            gc.collect()  # Force garbage collection
+            torch.cuda.empty_cache()  # Release unused GPU memory
             
-            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"}, subtask_input=subtask_input.detach())
-            output_meta_G = aux_outputs["meta"]["meta_G_phase"]
-            output_meta_kuosan = aux_outputs["meta"]["meta_kuosan"]
-            
-            self.batch_data.outputs.main = self.post_trans(outputs_main) #, self.post_trans(outputs_pancreas)
+            outputs, aux_outputs = self.model_factory.model(input_image, predict_targets={"main"}, subtask_input=subtask_input, 
+                                                            aux_input={"meta_G_phase": bbx_info, "meta_kuosan": bbx_info})
+            output_meta_G = aux_outputs["meta"]["meta_G_phase"][:,:1]
+            output_meta_kuosan = aux_outputs["meta"]["meta_kuosan"][:,:1]
+            output_meta_G_direct = aux_outputs["meta_direct"]["meta_G_phase"][:,:1]
+            output_meta_kuosan_direct = aux_outputs["meta_direct"]["meta_kuosan"][:,:1]
             
             loss: torch.Tensor = 0
             info = ""
-            loss_G = self.cross_entropy(output_meta_G, label_G)
-            # loss_G += self.l1loss(output_meta_G, label_G.float())
+            label_G = label_G.unsqueeze(-1).float()
+            label_kuosan = label_kuosan.unsqueeze(-1).float()
+            loss_G = self.binary_cross_entropy_with_logit(output_meta_G, label_G)
+            loss_G_direct = self.binary_cross_entropy_with_logit(output_meta_G_direct, label_G)
             info = f"loss_G: {loss_G.item():.4f}"
-            # # loss_kuosan = self.cross_entropy(output_meta_kuosan, label_kuosan)
-            # loss_kuosan = self.l1loss(output_meta_kuosan, label_kuosan.float())
-            # info = f"loss_kuosan: {loss_kuosan.item():.4f}"
+            info = f"loss_G_direct: {loss_G_direct.item():.4f}"
+            loss_kuosan = self.binary_cross_entropy_with_logit(output_meta_kuosan, label_kuosan)
+            loss_kuosan_direct = self.binary_cross_entropy_with_logit(output_meta_kuosan_direct, label_kuosan)
+            info = f"loss_kuosan: {loss_kuosan.item():.4f}"
+            info = f"loss_kuosan_direct: {loss_kuosan_direct.item():.4f}"
+
+            output_meta_G = torch.sigmoid(output_meta_G)
+            output_meta_kuosan = torch.sigmoid(output_meta_kuosan)
+            output_meta_G_direct = torch.sigmoid(output_meta_G_direct)
+            output_meta_kuosan_direct = torch.sigmoid(output_meta_kuosan_direct)
 
             loss += loss_G
-            # loss += loss_kuosan
+            #### add hyperparam to weight the loss for linba balance
+            loss += (0.2 if label_kuosan==0 else 1.) * loss_kuosan 
             losses = {"main": loss.item(), 
                       "G": loss_G.item(), 
-                    #   "kuosan": loss_kuosan.item()
+                      "kuosan": loss_kuosan.item(),
+                      "G_direct": loss_G_direct.item(),
+                      "kuosan_direct": loss_kuosan_direct.item(),
                       }
 
-            logger_debug.info(f"epoch: {self.epoch}. loss: {loss.item()}. loss_G: {loss_G.item()}.") # loss_kuosan: {loss_kuosan.item()}")
+            logger_debug.info(f"epoch: {self.epoch}. loss: {loss.item()}. loss_G: {loss_G.item()}. loss_kuosan: {loss_kuosan.item()}")
         
         
         if args.enable_deepspeed:
@@ -359,13 +530,16 @@ class seg_pancreas_metadata_classification(seg_pancreas_base):
 
         self.global_training_step += 1
 
-        
+        info = bbx_info
         ## get metric also in training
         self.metric_factory.update_metrics(filename=self.batch_data.image_full_name, 
                                            period=args.TRAIN,
-                                           outputs={"main": output_meta_G, "kuosan": output_meta_kuosan},
-                                           labels={"main": label_G, "kuosan": label_kuosan},
+                                           outputs={"main": output_meta_G, "kuosan": output_meta_kuosan, 
+                                                    "main_direct": output_meta_G_direct, "kuosan_direct": output_meta_kuosan_direct},
+                                           labels={"main": label_G, "kuosan": label_kuosan,
+                                                    "main_direct": label_G, "kuosan_direct": label_kuosan},
                                            losses=losses,
+                                           info=info,
                                            )
 
         return loss.item(), info

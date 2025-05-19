@@ -19,6 +19,28 @@ except ImportError:
     from yaml import Loader, Dumper
 
 import ignite.distributed as idist
+import json
+def read_json_to_dict(file_path):
+    """
+    Reads a JSON file into a Python dictionary.
+
+    Parameters:
+    - file_path: str, path to the JSON file.
+
+    Returns:
+    - dict, the JSON data as a Python dictionary.
+    """
+    try:
+        with open(file_path, 'r') as file:
+            data_dict = json.load(file)
+            return data_dict
+    except FileNotFoundError:
+        print(f"File not found at path: {file_path}")
+        return None
+    except json.JSONDecodeError as e:
+        print(f"Error decoding JSON: {e}")
+        return None
+
 def get_local_rank():
     try:
         return int(os.environ["LOCAL_RANK"])

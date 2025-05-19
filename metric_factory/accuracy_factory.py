@@ -45,8 +45,9 @@ class MetricSample:
         self.metrices: Dict[str, List] = {}
         self.period: str = period                                                                    ## train and eval
         self.filename: str = filename
+        self.info = ""
 
-    def add(self, period:str, metrices: Dict[str, float]=None, losses: Dict[str, float]=None):
+    def add(self, period:str, metrices: Dict[str, float]=None, losses: Dict[str, float]=None, info=""):
         """
         add the metric and loss (optional) to the corresponding stack of the sample
         """
@@ -75,13 +76,15 @@ class MetricSample:
                 while len(v_stack)>=self.max_stack_len:
                     v_stack.pop(0)
                 v_stack.append(v)
+            
+        self.info = info
     
 
     def __str__(self):
         """
         print the metrices and losses in the format of csv
         """
-        return f"{self.filename},{self.period},{self.metrices},{self.losses}"
+        return f"{self.filename},{self.period},{self.metrices},{self.losses},INFO:{self.info}"
 
     def __repr__(self):
         return self.__str__()  # Optionally, you can also use __str__ for repr
@@ -110,6 +113,8 @@ class MetricFactory():
         self.metric_function = {
             "main",
             "kuosan",
+            "main_direct",
+            "kuosan_direct",
         }
         # if args.pancreas:
         #     self.metric_function["pancreas"] = DCE(include_background=True, reduction="mean", get_not_nans=False)
@@ -166,7 +171,7 @@ class MetricFactory():
 
 
     def update_metrics(self, filename: str, period: str, outputs: Dict[str, MetaTensor], 
-                       labels: Dict[str, MetaTensor], losses: Dict[str, float]=None):
+                       labels: Dict[str, MetaTensor], losses: Dict[str, float]=None, info=""):
        
         for k, v_label in labels.items():
             if filename not in self.metrices_per_sample:
@@ -195,8 +200,8 @@ class MetricFactory():
                 updated_losses = losses
             
 
-            metric_sample.add(period=period, metrices=updated_metrices, losses=updated_losses)
+            metric_sample.add(period=period, metrices=updated_metrices, losses=updated_losses, info=info)
         
-            logger_debug.info(f"period: {period}. updated_losses: {updated_losses}. updated_metrices: {updated_metrices}")
+            logger_debug.info(f"period: {period}. updated_losses: {updated_losses}. updated_metrices: {updated_metrices}. info: {info}.")
             
     

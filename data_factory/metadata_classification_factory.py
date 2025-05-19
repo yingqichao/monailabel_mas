@@ -72,6 +72,8 @@ device = seg_pancreas_argparse.device
 args: Args = seg_pancreas_argparse.args
 initial_args: Namespace = seg_pancreas_argparse.initial_args
 
+import json
+from utils.util import read_json_to_dict
 class DataFactory():
 
     def __init__(
@@ -104,8 +106,8 @@ class DataFactory():
         self.sample_manager = SampleManager()
 
         self.image_train_dir = [
-            "425", 
-            # "184", 
+            # "beijing", 
+            "beijing", 
             # "207"
         ]
 
@@ -122,8 +124,8 @@ class DataFactory():
 
         ###### validation materials
         self.image_val_dir=[
-               "184", 
-               "207"
+            #    "184", 
+            #    "207"
             ]
         
         # self.mask_pancreas_val_dir = [
@@ -142,9 +144,20 @@ class DataFactory():
 
         ## TODO: kuosan / should be a novel class
 
+        self.gt_json = {
+            "425": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_425_metadata_true.json"),
+            "184": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_184_metadata_true.json"),
+            "207": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_207_metadata.json"),
+            "beijing": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_beijing_metadata_updated.json"),
+            "guangzhou": read_json_to_dict("/raid/datasets/nc_val_sets/metadata/nc_guangzhou_metadata_updated.json"),
+
+        }
+
         
 
-    def prepare_data_typical_3d(self, use_same_distribution: bool = False):
+    def prepare_data_typical_3d(self, 
+                                use_same_distribution: bool = False,
+                                train_val_rate: float = 1.):
         test_loader, test_ds = None, None
         negative_train_ds, negative_train_sampler, negative_train_loader = None, None, None
         
@@ -171,44 +184,50 @@ class DataFactory():
         image_train_val_dir = self.image_train_dir
         if use_same_distribution:
             image_train_val_dir += self.image_val_dir
+
         for idx_dataset, dataset_name in enumerate(image_train_val_dir):
-            folder_name = self.sample_manager.image_path[dataset_name]
+            # folder_name = self.sample_manager.image_path[dataset_name]
             
-            filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+            # filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+            filenames = sorted([os.path.join(self.sample_manager.image_path[item["set"] if item["set"] not in ["beijingold", "setxiehe"] else "beijing"],item["original_name"]) for item in self.gt_json[dataset_name].values()])
+            pancreas_filenames = sorted([os.path.join(self.sample_manager.mask_pancreas_path[item["set"] if item["set"] not in ["beijingold", "setxiehe"] else "beijing"],item["original_name"]) for item in self.gt_json[dataset_name].values()])
             logger.info(f"GOT IMAGES: {len(filenames)}")
             # filenames = list(filter(lambda x: x not in self.sample_manager.ood_sample[dataset_name], filenames))    ## remove files that are considered ood
-            filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
+            # filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
             # filenames = list(filter(lambda x: x not in self.sample_manager.tumor_too_small_sample[dataset_name], filenames))    ## remove files that are considered ood
 
-            for idx, filename in enumerate(filenames):
+            for idx, (filename, pancreas_filename) in enumerate(zip(filenames,pancreas_filenames)):
                 # if self.use_kpi_dataset:
                 #     is_val = filename in self.sample_manager.kpi_sample[dataset_name]
                 # else:
-                #     is_val = idx>0.9*len(filenames)
-                is_val = (idx>0.9*len(filenames)) and use_same_distribution
+                #     is_val = idx>0.5*len(filenames)
+              
+                is_val = (idx>train_val_rate*len(filenames)) and use_same_distribution
                 if is_val:
-                    images_val.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
-                    # segs_val.append(os.path.join(self.mask_train_dir, filename))
-                    segs_pancreas_val.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+                    images_val.append(filename)
+                    # segs_val.append(os.path.join(self.sample_manager.mask_path[dataset_name], filename))
+                    segs_pancreas_val.append(pancreas_filename)
                 else:
-                    images_train.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
-                    # segs_train.append(os.path.join(self.mask_train_dir, filename))
-                    segs_pancreas_train.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+                    images_train.append(filename)
+                    # segs_train.append(os.path.join(self.sample_manager.mask_path[dataset_name], filename))
+                    segs_pancreas_train.append(pancreas_filename)
 
         if not use_same_distribution:
             for idx, dataset_name in enumerate(self.image_val_dir):
-                folder_name = self.sample_manager.image_path[dataset_name]
+                # folder_name = self.sample_manager.image_path[dataset_name]
                 
-                filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+                # filenames = sorted([os.path.basename(f) for f in glob(os.path.join(folder_name, f"*.{self.file_format}"))])
+                filenames = sorted([os.path.join(self.sample_manager.image_path[item["set"] if item["set"] not in ["beijingold", "setxiehe"] else "beijing"],item["original_name"]) for item in self.gt_json[dataset_name].values()])
+                pancreas_filenames = sorted([os.path.join(self.sample_manager.mask_pancreas_path[item["set"] if item["set"] not in ["beijingold", "setxiehe"] else "beijing"],item["original_name"]) for item in self.gt_json[dataset_name].values()])
                 logger.info(f"GOT IMAGES: {len(filenames)}")
                 # filenames = list(filter(lambda x: x not in self.sample_manager.ood_sample[dataset_name], filenames))    ## remove files that are considered ood
-                filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
+                # filenames = list(filter(lambda x: x not in self.sample_manager.error_sample[dataset_name][args.phase], filenames))    ## remove files that are considered ood
                 # filenames = list(filter(lambda x: x not in self.sample_manager.tumor_too_small_sample[dataset_name], filenames))    ## remove files that are considered ood
 
-                for filename in filenames:
-                    images_val.append(os.path.join(self.sample_manager.image_path[dataset_name], filename))
-                    # segs_val.append(os.path.join(self.mask_train_dir, filename))
-                    segs_pancreas_val.append(os.path.join(self.sample_manager.mask_pancreas_path[dataset_name], filename))
+                for idx, (filename, pancreas_filename) in enumerate(zip(filenames,pancreas_filenames)):
+                    images_val.append(filename)
+                    # segs_val.append(os.path.join(self.sample_manager.mask_path[dataset_name], filename))
+                    segs_pancreas_val.append(pancreas_filename)
                     
         ### for debugging
         # images_train = images_train[:10]

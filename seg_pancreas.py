@@ -40,6 +40,7 @@ from monai.transforms import (
     LoadImage,
     RandRotate90,
     ScaleIntensity,
+    KeepLargestConnectedComponent,
 )
 from monai.data.image_reader import (
     ImageReader,
@@ -370,11 +371,9 @@ class seg_pancreas_base():
 
         start_time = time.time()
         ## for debug to ensure eval and test have no bug
-        # logger.info("PRE-EVAL...")
         # if args.pretrain is not None:
-        # self.epoch = args.val_interval-1
+        # self.epoch = "EVAL" #args.val_interval-1
         # self.on_train_epoch_end()
-        # # dist.barrier()
         # logger.info("PRE-TESTING...")
         # self.test_loop()
     
@@ -431,7 +430,7 @@ class seg_pancreas_base():
         log_ckpt_dir = os.path.join(args.model_basedir, "monai_ckpt", args.mode, args.signature)                   ### force save training model
         os.makedirs(log_ckpt_dir, exist_ok=True)
         model_name = f"best_{args.mode}_{args.model}_{args.signature}_forcesave_{self.epoch}.pth"   
-        if self.epoch % args.val_interval == (args.val_interval-1):
+        if self.epoch=="EVAL" or self.epoch=="TEST" or self.epoch % args.val_interval == (args.val_interval-1):
             self.model_factory.save_model(log_ckpt_dir, model_name, epoch=self.epoch)
 
 
@@ -440,19 +439,19 @@ class seg_pancreas_base():
         logger_debug.info(f"[Training Epoch Kpi] Epoch {self.epoch} training kpi: {metric}")
         self.metric_factory.print_sample_kpis(period=args.TRAIN, epoch=self.epoch)
         
-        if args.val_interval>0 and self.epoch % args.val_interval == (args.val_interval-1):                                       
+        if args.val_interval>0 and (self.epoch=="EVAL" or self.epoch=="TEST" or (self.epoch % args.val_interval == (args.val_interval-1))):                                       
 
             if args.enable_deepspeed:
                 self.model_factory.save_model(log_ckpt_dir, "Inference.pth", epoch=self.epoch)       ### STORE A TEMP MODEL FOR INFERENCE
 
-            if (not args.no_eval) and (self.epoch>args.val_epoch_thresh):
+            if (not args.no_eval) and (self.epoch=="EVAL" or self.epoch>args.val_epoch_thresh):
 
                 self.eval_loop()                                                                     ### trigger validation loop
         
 
         if args.test_interval>0 and self.epoch % args.test_interval == (args.test_interval-1):                                ### trigger testing loop
             
-            if (not args.no_eval) and (self.epoch>args.test_epoch_thresh):
+            if (not args.no_eval) and (self.epoch=="TEST" or self.epoch>args.test_epoch_thresh):
                 self.test_loop()
     
 
@@ -554,6 +553,8 @@ class seg_pancreas_base():
     def plot_results_2d(self, idx, suffix="", interval=1, batch_slicing=slice(None, None, 1), rank="", 
                         log_image_dir=None, name=None, batch_data=None, save_niftii: bool = False):
         
+        if args.enable_sdf and self.batch_data.labels.main is not None:
+            self.batch_data.labels.main = self.post_trans(self.batch_data.labels.main)
         ### create dir if non-exist
         if log_image_dir is None:
             log_image_dir_default = os.path.join(args.model_basedir, "monai_outputs/runs", f"{args.mode}{suffix}_output")

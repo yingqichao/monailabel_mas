@@ -1,0 +1,18 @@
+Analysis Results for Type: origin
+==================================================
+
+G Phase Results:
+--------------------
+Confusion Matrix:
+[[ 13  57]
+ [  6 106]]
+Accuracy: 0.6538
+AUC: 0.6667
+
+Kuosan Phase Results:
+--------------------
+Confusion Matrix:
+[[64  6]
+ [35 77]]
+Accuracy: 0.7747
+AUC: 0.8250

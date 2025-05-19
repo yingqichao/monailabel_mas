@@ -124,9 +124,10 @@ class DataFactory():
         ###### validation materials
         self.image_val_dir=[
             #    "425", 
-            #    "207",
-            "beijing_old"
-            ]
+               "207",
+            # "beijing_old"
+            # "guangzhou",
+        ]
         
         # self.mask_pancreas_val_dir = [
         #     "184", 

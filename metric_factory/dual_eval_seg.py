@@ -228,6 +228,16 @@ def labels_to_list_of_regions(labels: List[int]):
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description='医学图像分割评估工具')
+    parser.add_argument('--pred_dir', required=True, help='分割结果目录')
+    parser.add_argument('--gt_dir', required=True, help='真值标签目录')
+    parser.add_argument('--output_dir', required=True, help='输出目录')
+    parser.add_argument('--prob_dir', default=None, help='概率图目录（用于ROC和PR曲线）')
+    parser.add_argument('--threshold', type=float, default=0.5, help='分割阈值')
+    parser.add_argument('--save_individual', action='store_true', help='保存每个案例的单独评估结果')
+    
+    args = parser.parse_args()
     # nnUNetv2_evaluate_folder
     # -djfile /raid/datasets/nnUNet_results/Dataset088_PNET/nnunet_320_96/dataset.json
     # -pfile /raid/datasets/nnUNet_results/Dataset088_PNET/nnunet_320_96/plans.json
@@ -367,9 +377,9 @@ if __name__ == "__main__":
     # output_file = "/raid/datasets/nnUNet_infers/dataset096/default/val_tube_summary_all.json"
     
     # val beijing
-    folder_ref = "/raid/monai_outputs/runs/2p5d_pe_sdf_2p5d_384_sdf_val_all_2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104_output/207file/gt"
-    folder_pred = "/raid/monai_outputs/runs/2p5d_pe_sdf_2p5d_384_sdf_val_all_2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104_output/207file/pred"
-    output_file = "/raid/monai_outputs/runs/2p5d_pe_sdf_2p5d_384_sdf_val_all_2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104_output/207file/metrics/dual_eval.json"
+    folder_ref = args.gt_dir #"/raid/monai_outputs/runs/2p5d_pe_sdf_2p5d_384_sdf_val_all_2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104_output/207file/gt"
+    folder_pred = args.pred_dir #"/raid/monai_outputs/runs/2p5d_pe_sdf_2p5d_384_sdf_val_all_2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104_output/207file/pred"
+    output_file = args.output_dir + "/dual_eval.json" #"/raid/monai_outputs/runs/2p5d_pe_sdf_2p5d_384_sdf_val_all_2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104_output/207file/metrics/dual_eval.json"
     
     # folder_ref = '/raid/datasets/nnUNet_raw/Dataset088_PNET/labelsTr/case_0200.nii.gz'
     # folder_pred = '/raid/datasets/nnUNet_results/Dataset088_PNET/nnunet_320_96/fold_all/validation/case_0200.nii.gz'

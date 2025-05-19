@@ -439,7 +439,7 @@ class RandSpatialCrop(Randomizable, Crop):
             rnd_begin[idx] = max(0, rnd_begin[idx])
             bbx_cropped.append((rnd_begin[idx], rnd_begin[idx]+self.output_size[idx]))
 
-        logger.info(f"RANK {get_local_rank()} [SET] {self.image_full_name} Size {img_size} rnd_begin: {rnd_begin} Cropped: {bbx_cropped} Bbx: {bbx}")
+        # logger.info(f"RANK {get_local_rank()} [SET] {self.image_full_name} Size {img_size} rnd_begin: {rnd_begin} Cropped: {bbx_cropped} Bbx: {bbx}")
         return rnd_begin
     
 
@@ -483,7 +483,7 @@ class RandSpatialCrop(Randomizable, Crop):
 
         new_img_size = img.shape[1:]
 
-        logger.info(f"RANK {get_local_rank()} [{is_rnd_setter}] {self.image_full_name} ori_size: {ori_img_size} new_img_size: {new_img_size}")
+        # logger.info(f"RANK {get_local_rank()} [{is_rnd_setter}] {self.image_full_name} ori_size: {ori_img_size} new_img_size: {new_img_size}")
 
         return img
 
@@ -506,7 +506,7 @@ class RandSpatialCrop(Randomizable, Crop):
                 rnd_begin = idx_info['main']['3d_idx']
                 is_rnd_setter = "GET"
 
-                logger.info(f"RANK {get_local_rank()} [GET] {self.image_full_name} Size {img_size} rnd_begin: {rnd_begin}")
+                # logger.info(f"RANK {get_local_rank()} [GET] {self.image_full_name} Size {img_size} rnd_begin: {rnd_begin}")
             else:
                 if self.has_gt:
                     rnd_begin = self.crop_roi(img)

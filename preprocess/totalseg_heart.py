@@ -44,7 +44,7 @@ if __name__ == '__main__':
     # File logger setup
     logger_debug = logging.getLogger('debug')
     logger_debug.setLevel(logging.DEBUG)
-    file_handler = logging.FileHandler(f"./{args.log_file}.log", mode='w')
+    file_handler = logging.FileHandler("./archived_logs/preprocess/organ_beijingold.log", mode='w')
     file_handler.setFormatter(file_formatter)
     logger_debug.addHandler(file_handler)
     logger_debug.propagate = False
@@ -56,18 +56,16 @@ if __name__ == '__main__':
     #     ]
     image_dirs = [
         # "/raid/datasets/part2503/100norm/nnunet_nifti/A_phase",
-        "/raid/datasets/dataset_beijing/beizhong_old/images_A",
-        # "/raid/datasets/part2503/nnunet_changhai_norm/A",
-        # "/raid/datasets/part2503/nnunet_changhai_pdac/A",
-        # "/raid/datasets/part2503/nnunet_fudan_pdac/A",
+        "/raid/datasets/nc_val_sets/beijing/images_A",
+        # "/raid/datasets/nc_val_sets/beijingold/images_A",
+        # "/raid/datasets/nc_val_sets/xiehe/images_A",
         ]
     # mask_dir = os.path.join(base_dir, 'Mask_A2')
     out_dirs = [
         # "/raid/datasets/part2503/100norm/nnunet_nifti/A_phase_heart_kidney_liver",
-        "/raid/datasets/dataset_beijing/beizhong_old/A_heart_kidney_liver",
-        # "/raid/datasets/part2503/nnunet_changhai_norm/A_heart_kidney_liver",
-        # "/raid/datasets/part2503/nnunet_changhai_pdac/A_heart_kidney_liver",
-        # "/raid/datasets/part2503/nnunet_fudan_pdac/A_heart_kidney_liver",
+        "/raid/datasets/nc_val_sets/beijing/A_heart_kidney_liver",
+        # "/raid/datasets/nc_val_sets/beijingold/A_heart_kidney_liver",
+        # "/raid/datasets/nc_val_sets/xiehe/A_heart_kidney_liver",
         ]
 
     for image_dir, out_dir in zip(image_dirs, out_dirs):

@@ -1,0 +1,18 @@
+Analysis Results for Type: 207
+==================================================
+
+G Phase Results:
+--------------------
+Confusion Matrix:
+[[ 1 28]
+ [ 5 52]]
+Accuracy: 0.6163
+AUC: 0.6346
+
+Kuosan Phase Results:
+--------------------
+Confusion Matrix:
+[[29  0]
+ [ 9 48]]
+Accuracy: 0.8953
+AUC: 0.9141

@@ -8,7 +8,7 @@ class Args:
     ### latest best 0303: RANK 0 EPOCH 322 BEST 0.6543901872695951 (104)
     pretrain: str = "2p5d_pe_sdf/2p5d_384_sdf/best_2p5d_pe_sdf_default_2p5d_384_sdf_forcesave_104.pth"    
     model: str = "default"                       ## signature for model arch
-    signature: str = "2p5d_384_sdf"                  ## signature for experiment
+    signature: str = "test_184"                  ## signature for experiment
     dataset_basedir: str = "/raid" #"/media/yingqichao/T7/monailabel"               ## base dir for storage (depending on host)
     model_basedir: str = "/raid"
     strict_load: bool = True

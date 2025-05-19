@@ -53,7 +53,8 @@ class ModelFactory():
         self.fixed_params = None
 
 
-    def prepare_model(self, model_torch: torch.nn.Module = None, fixed_params: list = []):
+    def prepare_model(self, model_torch: torch.nn.Module = None, fixed_params: list = [],
+                      tag: str = None):
         #### we need to in most times retain the shape of b*d, c, h, w to save casting
         """
         define normal model without any wrapper (e.g., deepspeed)
@@ -72,36 +73,25 @@ class ModelFactory():
             )
         else:
             self.model = self.model.to(device)
-
-        """
-        loading ckpt for normal ckpt
-        """
-        # ckpt_loaded = False
-        # import pdb;pdb.set_trace()
-        ###### NOTE loading pytorch model using torch.load is useless, as it will be omitted by the deepspeed training engine
-        # if (not args.enable_deepspeed) and (args.pretrain is not None and isinstance(args.pretrain, str)): 
-        #    ckpt_loaded = self.load_model(torch_load=True)
-
-
+       
         """
         using deepspeed
         """
         if args.enable_deepspeed:
-            self.init_deepspeed_engine(mode="train" if (args.task==args.TRAIN) else "eval",
-                                                    tag=args.pretrain)
+            self.init_deepspeed_engine(mode="train",tag=tag)
 
         """
         init kpi (not loading model)
         """
         best_metric = None
-        if args.pretrain is not None:
+        if tag is not None:
             try:
-                if "forcesave" not in args.pretrain:
-                    pretrain_metric = args.pretrain.split("_")[4]
+                if "forcesave" not in tag:
+                    pretrain_metric = tag.split("_")[4]
                     best_metric = float(pretrain_metric)
                     logger.info(f"best metric set as {best_metric}")
             except Exception as e:
-                logger.info(f"best metric set error: {args.pretrain}. Forced save?")
+                logger.info(f"best metric set error: {tag}. Forced save?")
 
         return best_metric
 
@@ -118,12 +108,6 @@ class ModelFactory():
 
     def init_deepspeed_engine(self, mode, tag: str=None):
         torch_load = False
-        ## preprocess tag
-        # if "#" in tag:
-        #     tag = tag.split("#")[0]
-        #     cmd = tag.split("#")[1]
-        #     if cmd=="torch":
-        #         torch_load = True
         
         if mode=="train":
             if torch_load:
@@ -135,9 +119,9 @@ class ModelFactory():
             logger.info("deepspeed TRAINING engine created.")
 
             self.model = self.training_model_engine                                     
-
-            if not torch_load and (args.pretrain is not None and isinstance(tag, str)):  # 确保pretrain是字符串
-                self.load_model(torch_load=False)
+            # import pdb; pdb.set_trace()
+            if not torch_load and (tag is not None and isinstance(tag, str)):  # 确保pretrain是字符串
+                self.load_model(torch_load=False, tag=tag) 
 
             if self.fixed_params is not None:
                 for name, param in self.model.named_parameters():
@@ -175,6 +159,10 @@ class ModelFactory():
 
         # Convert the DeepSpeed checkpoint to a single fp32 state dict
         consolidate_dir = os.path.join(log_ckpt_dir, f"consolidated_checkpoint_{get_local_rank()}")
+        if os.path.exists(consolidate_dir):
+            logger.info(f"Found {consolidate_dir}. Removing it...")
+            shutil.rmtree(consolidate_dir, ignore_errors=True)
+        os.makedirs(consolidate_dir, exist_ok=True)
         convert_zero_checkpoint_to_fp32_state_dict(
             checkpoint_dir=log_ckpt_dir,
             tag=tag,
@@ -206,8 +194,6 @@ class ModelFactory():
         NOTE this function would be only triggered on init (loading training model from init_deepspeed_engine(mode="train"))
         model loading in eval is not handled by this function !!!
         """
-        if tag is None:
-            tag = args.pretrain
 
         ### NOTE: removed arg.mode to enable cross-mode data loading
         load_path = os.path.join(args.model_basedir, "monai_ckpt", tag)
